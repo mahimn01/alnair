@@ -65,6 +65,12 @@ def _mock_native_claude_metadata(monkeypatch):
             if list(args[1:]) == ["--version"]:
                 return subprocess.CompletedProcess(args, 0, "codex-cli 0.169.0\n", "")
             raise AssertionError("Unit tests must not launch Codex")
+        if name == "agy":
+            if list(args[1:]) == ["--version"]:
+                return subprocess.CompletedProcess(args, 0, "1.5.25\n", "")
+            if list(args[1:]) == ["models"]:
+                return subprocess.CompletedProcess(args, 0, AGY_MODELS_TEXT[0], "")
+            raise AssertionError("Unit tests must not start an agy session")
         if name == "claude":
             # A Claude Code with Code Mode (2.1.323+); tests of the version check stub an older one themselves.
             if list(args[1:]) == ["--version"]:
@@ -117,9 +123,46 @@ def _codex_sandbox(monkeypatch, tmp_path_factory):
 
     def call(args, *rest, **kwargs):
         first = args[0] if isinstance(args, (list, tuple)) and args else args
-        if str(first).replace("\\", "/").rsplit("/", 1)[-1].lower().split(".")[0] in ("claude", "codex"):
+        if str(first).replace("\\", "/").rsplit("/", 1)[-1].lower().split(".")[0] in ("claude", "codex", "agy"):
             raise AssertionError("a test must not start a Claude or Codex session")
         return real_call(args, *rest, **kwargs)
 
     monkeypatch.setattr(subprocess, "call", call)
+    yield home
+
+
+# What `agy models` prints (the first line goes to stdout too). A test can swap AGY_MODELS_TEXT[0] for another list.
+AGY_MODELS = """Fetching available models...
+gemini-4-neon-high\tGemini 4 Neon (High)
+gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)
+gemini-4-neon-medium\tGemini 4 Neon (Medium)
+gemini-4-neon-low\tGemini 4 Neon (Low)
+gemini-4-carbon-medium\tGemini 4 Carbon (Medium)
+gemini-4-carbon-high\tGemini 4 Carbon (High)
+gemini-4-carbon-low\tGemini 4 Carbon (Low)
+gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)
+gemini-pro-orchestrator\tOrchestrator (Carbon)
+claude-opus-5-5-high\tClaude Opus 5.5 (High)
+"""
+AGY_MODELS_TEXT = [AGY_MODELS]
+
+
+@pytest.fixture(autouse=True)
+def _agy_sandbox(monkeypatch, tmp_path_factory):
+    """A private ~/.gemini and Gemini model catalog, and a stub `agy` on PATH that must never run (the guarded
+    subprocess.run above answers --version and models). Tests never touch ~/.gemini or ~/.clp."""
+    AGY_MODELS_TEXT[0] = AGY_MODELS
+    home = tmp_path_factory.mktemp("gemini-home")
+    bin_dir = tmp_path_factory.mktemp("agy-bin")
+    if os.name == "nt":
+        (bin_dir / "agy.cmd").write_text("@echo stub agy: not for running 1>&2\r\n@exit /b 1\r\n")
+    else:
+        stub = bin_dir / "agy"
+        stub.write_text("#!/bin/sh\necho 'stub agy: not for running' >&2\nexit 1\n")
+        stub.chmod(0o755)
+    monkeypatch.setenv("ALNAIR_GEMINI_HOME", str(home))
+    monkeypatch.setenv("ALNAIR_GEMINI_CATALOG", str(tmp_path_factory.mktemp("gemini-catalog") / "gemini-model-catalog.json"))
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+    for key in ("ALNAIR_GEMINI_MODEL", "GEMINI_API_KEY", "GOOGLE_API_KEY", "AGY_ADC_AUTH"):
+        monkeypatch.delenv(key, raising=False)
     yield home

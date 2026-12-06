@@ -174,6 +174,16 @@ test('/lab-model gpt explains the Codex backend and changes nothing',async ($,on
   expect(f.models).toEqual([SONNET]);
 });
 
+test('/lab-model gemini and carbon explain the agy backend and change nothing',async ($,on) => {
+  const f=fixture(on);await start($);
+  for (const choice of ['gemini','carbon']) {
+    const answer=await $.command.run({command:'lab-model',args:choice});
+    expect(answer.text.includes('alnair --model gemini')).toBe(true);
+  }
+  await prompt($,'Implement pagination');await step($);
+  expect(f.models).toEqual([SONNET]);
+});
+
 test('clear releases the pinned lead model for the next prompt',async ($,on) => {
   const f=fixture(on,{},{modelOverride:'auto'});await start($);
   await prompt($,'Implement pagination');

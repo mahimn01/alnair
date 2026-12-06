@@ -40,8 +40,9 @@ or earlier turns: session_lookup, then lookup, read the addresses, draft ANSWER 
 stating it as fact. Save important verified facts and decisions with session_append so compaction and resume keep them.
 Never present a verify refusal as fact.
 {research}Switching models: /model picks another GPT model in this session. To use Claude (Sonnet, Opus or Fable), the user
-exits and runs `alnair` (auto routing) or `alnair --model opus|sonnet|fable`. The session ledger is shared, so
-session_lookup with session "latest" or a listed id can pick up where a Claude session left off.
+exits and runs `alnair` (auto routing) or `alnair --model opus|sonnet|fable`; for Gemini, `alnair --model gemini`.
+The session ledger is shared, so session_lookup with session "latest" or a listed id can pick up where a Claude or
+Gemini session left off.
 """
 
 
