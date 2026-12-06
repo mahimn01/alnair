@@ -58,6 +58,7 @@ if [ ! -x "$HOME/.local/bin/claude" ]; then
   warn "Claude Code isn't at ~/.local/bin/claude. Install it with Anthropic's native installer and sign in once with 'claude' before using alnair (not needed for alnair --model gpt)."
 fi
 command -v codex >/dev/null 2>&1 || say "Codex CLI not found, so GPT models are off. To add them: brew install --cask codex (or npm install -g @openai/codex), codex login, then rerun ./install.sh."
+command -v agy >/dev/null 2>&1 || [ -x "$HOME/.local/bin/agy" ] || say "Antigravity CLI (agy) not found, so Gemini models are off. To add them: install it from https://antigravity.google/download and run agy once to sign in. No rerun needed."
 [ "$OS" = linux ] && say "Linux: the tests and this installer run on Ubuntu in CI; it has had less everyday use than macOS. The lab's optional Keychain account switching is macOS only."
 
 # Private state folders. Existing contents are left alone.
@@ -139,4 +140,4 @@ if [ "$CODEX_SETUP" = 1 ] && command -v codex >/dev/null 2>&1; then
     warn "Couldn't update the Codex config; alnair --model gpt still passes the servers for its own sessions."
   fi
 fi
-say "Done. Try: alnair doctor, then alnair in a project folder (or alnair --model gpt for GPT through Codex)."
+say "Done. Try: alnair doctor, then alnair in a project folder (or alnair --model gpt for GPT through Codex, alnair --model gemini for Gemini through agy)."

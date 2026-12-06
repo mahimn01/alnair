@@ -133,6 +133,7 @@ if (-not (Test-Path -LiteralPath $Claude)) {
   }
 }
 if (-not (Find-Program 'codex')) { Say 'Codex CLI not found, so GPT models are off. To add them: npm install -g @openai/codex, codex login, then rerun .\install.ps1.' }
+if (-not (Find-Program 'agy') -and -not (Test-Path (Join-Path $UserHome '.local\bin\agy.exe'))) { Say 'Antigravity CLI (agy) not found, so Gemini models are off. To add them: install it from https://antigravity.google/download and run agy once to sign in. No rerun needed.' }
 
 # Private state folders. Existing contents are left alone; folders under your profile are already yours alone.
 foreach ($dir in '.clp\sessions', '.clp\logs', '.clp\research', '.local\state\claude-mem\runs', '.local\state\claude-lab\runs', '.config\alnair') {
