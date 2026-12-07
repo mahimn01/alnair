@@ -760,11 +760,13 @@ def catalog_lab_code_mode(flag):
 
 
 def gemini_names() -> set[str]:
-    """--model values that mean Gemini: "gemini" and the family aliases in the cached agy model list."""
+    """--model values that mean Gemini: "gemini", neon and carbon (always, so an agy without them explains why
+    instead of argparse refusing the word), and the family aliases in the cached agy model list."""
+    base = {"gemini", "neon", "carbon"}
     try:
-        return {"gemini", *load_gemini().aliases()}
-    except Exception:  # noqa: BLE001 - a broken catalog leaves only "gemini"
-        return {"gemini"}
+        return base | set(load_gemini().aliases())
+    except Exception:  # noqa: BLE001 - a broken catalog leaves the fixed names
+        return base
 
 
 def wants_gemini(front: list[str], names: set[str]) -> bool:

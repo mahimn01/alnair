@@ -331,6 +331,14 @@ def test_an_account_without_neon_or_carbon_gets_sign_in_advice():
     assert GB.resolve_model("hydrogen")[0] == "gemini-4-hydrogen-high"
 
 
+def test_neon_and_carbon_are_launcher_words_even_when_agy_lacks_them(tmp_path, monkeypatch):
+    conftest.AGY_MODELS_TEXT[0] = "gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n"
+    synced()
+    monkeypatch.setattr(L, "load_gemini", lambda: GB)
+    with pytest.raises(ValueError, match="offers only hydrogen"):
+        L.main(["--model", "neon", "--project", str(tmp_path), "hi"])
+
+
 # ---- routing, Code Mode, status line ----------------------------------------------------------------------
 
 ROUTER = REPO / "lab" / "plugin" / "hooks" / "register.js"
@@ -420,7 +428,8 @@ def test_the_transcript_is_found_from_the_record_or_the_new_conversation(tmp_pat
     (conv / "transcript.jsonl").write_text('{"step_index":0,"type":"USER_INPUT","content":"<USER_REQUEST>hi</USER_REQUEST>"}\n')
     assert GB.find_transcript(run, started, "hi") == conv / "transcript.jsonl"  # no record: the one new conversation
     assert GB.find_transcript(run, started + 3600) is None  # nothing newer than the launch
-    (run / "agy-session.json").write_text(json.dumps({"conversation_id": "c0ffee", "transcript_path": None}))
+    # agy 1.5.25 reports a transcript_path under ~/.gemini/antigravity/ that doesn't exist; the id still finds it
+    (run / "agy-session.json").write_text(json.dumps({"conversation_id": "c0ffee", "transcript_path": "/nope/transcript.jsonl"}))
     assert GB.find_transcript(run, started + 3600) == conv / "transcript.jsonl"
 
 
