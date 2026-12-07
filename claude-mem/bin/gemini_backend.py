@@ -136,7 +136,7 @@ def user_settings() -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def session_settings(research: bool = True) -> dict:
+def session_settings(research: bool = True, statusline: str | None = None) -> dict:
     """The --settings object for one session: credits off, the subscription provider, and the user's own permission
     rules plus allow rules for Alnair's MCP tools (merged here, so the user's rules hold whether agy merges a
     --settings key or replaces it)."""
@@ -147,7 +147,10 @@ def session_settings(research: bool = True) -> dict:
         if (research or name != "alnair_research") and rule not in allow:
             allow.append(rule)
     perms["allow"] = allow
-    return {**SESSION_SETTINGS, "permissions": perms}
+    out = {**SESSION_SETTINGS, "permissions": perms}
+    if statusline:
+        out["statusLine"] = {"type": "command", "command": statusline}
+    return out
 
 
 # ---- the learned model catalog -----------------------------------------------------------------------------
@@ -310,7 +313,7 @@ def resolve_model(requested: str | None, effort: str | None = None, *, sync: boo
         break
     shown = ", ".join(sorted(ids))
     raise ValueError(f"agy doesn't list {model!r}. Models it lists: {shown}. Run `agy update` if a new model is "
-                     "missing, or `alnair update` to re-read the list.")
+                     "missing, or `alnair update` to re-read the list." + missing_family_help(model, models))
 
 
 # ---- Alnair's custom agent ---------------------------------------------------------------------------------
@@ -403,10 +406,10 @@ def reject_passthrough(args: list[str]) -> None:
 
 def launch(*, model: str, effort: str | None, prompt: str, resume: str | None, extra: list[str],
            research: bool = True, print_mode: bool = False, output_format: str | None = None,
-           binary: str | None = None) -> list[str]:
+           binary: str | None = None, statusline: str | None = None) -> list[str]:
     reject_passthrough(extra)
     argv = [binary or agy_binary(), "--agent", agent_name(research), "--model", model,
-            "--settings", json.dumps(session_settings(research), separators=(",", ":"))]
+            "--settings", json.dumps(session_settings(research, statusline), separators=(",", ":"))]
     if effort:
         argv += ["--effort", effort]
     if resume is not None:
@@ -419,6 +422,153 @@ def launch(*, model: str, effort: str | None, prompt: str, resume: str | None, e
     elif prompt:
         argv += ["--prompt-interactive", prompt]
     return argv
+
+
+# ---- routing: which Gemini model a prompt gets --------------------------------------------------------------
+
+ROUTE_MODELS = {"default": "neon", "hard": "carbon", "financial": "carbon", "extreme": "carbon"}
+
+
+def router_patterns(register_js: Path) -> dict[str, re.Pattern]:
+    """EXTREME, FINANCIAL and HARD from the Claude router (lab/plugin/hooks/register.js), so both backends judge a
+    prompt by the same words."""
+    text = register_js.read_text(encoding="utf-8")
+    out = {}
+    for name in ("EXTREME", "FINANCIAL", "HARD"):
+        m = re.search(rf"^const {name} = /(.+)/([a-z]*);$", text, re.M)
+        if not m:
+            raise ValueError(f"{name} not found in {register_js}")
+        out[name.lower()] = re.compile(m.group(1), re.I if "i" in m.group(2) else 0)
+    return out
+
+
+def route(prompt: str, register_js: Path) -> dict:
+    """Pick the Gemini family for a session from its first prompt, the way Alnair's Claude router picks the lead:
+    plain work gets Neon; hard, financial or long-horizon work gets Carbon (agy has no second-model review, so the
+    stronger model leads). agy can't switch model mid-session, so this runs once, at launch."""
+    pats = router_patterns(register_js)
+    text = prompt or ""
+    tier = ("extreme" if pats["extreme"].search(text) else "hard" if pats["hard"].search(text)
+            else "financial" if pats["financial"].search(text) else "default")
+    reasons = {"default": "default route", "hard": "hard or uncertain task", "financial": "financial task",
+               "extreme": "extreme complexity or long horizon"}
+    return {"tier": tier, "alias": ROUTE_MODELS[tier], "reason": reasons[tier] + (" (no prompt)" if not text else "")}
+
+
+# ---- preflight: is agy signed in and is there quota? -------------------------------------------------------
+
+SIGNED_OUT = ("not eligible", "eligibility check failed", "not logged in", "not signed in", "authentication required",
+              "please sign in", "please log in", "login required")
+SIGN_IN_HELP = ("agy on this computer isn't signed in to an eligible Google account ({detail}). Sign in yourself: run "
+                "`agy` in a terminal and finish its Google sign-in with the account that has Google AI Pro or Ultra. "
+                "Alnair never signs in, upgrades or buys credits for you. Then rerun this command.")
+
+
+def _local(iso: str | None) -> str:
+    try:
+        t = datetime.fromisoformat(str(iso).replace("Z", "+00:00")).astimezone()
+        return f"{t:%a %b} {t.day}, {t.hour % 12 or 12}:{t:%M %p %Z}"
+    except (ValueError, TypeError):
+        return str(iso or "later")
+
+
+def preflight(binary: str | None = None, timeout: int = 25) -> dict:
+    """`agy usage --json` before a session (no model request, no conversation). Raises RuntimeError when agy is
+    signed out, the account isn't eligible, or a Gemini limit is used up; returns {"ok": ..., "buckets"/"warning"}
+    otherwise. A check that can't run (timeout, unknown output) warns and lets the session start: agy itself then
+    reports the problem. ALNAIR_GEMINI_PREFLIGHT=0 skips it."""
+    if os.environ.get("ALNAIR_GEMINI_PREFLIGHT") == "0":
+        return {"ok": True, "skipped": "ALNAIR_GEMINI_PREFLIGHT=0"}
+    try:
+        proc = subprocess.run([binary or agy_binary(), "usage", "--json"], stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return {"ok": True, "warning": f"`agy usage` didn't answer in {timeout}s; starting anyway"}
+    except OSError as exc:
+        raise RuntimeError(f"couldn't run agy: {exc}") from exc
+    out = (proc.stdout or "") + "\n" + (proc.stderr or "")
+    low = out.lower()
+    hit = next((m for m in SIGNED_OUT if m in low), None)
+    if hit:
+        raise RuntimeError(SIGN_IN_HELP.format(detail=f"agy said: {hit}"))
+    try:
+        data = json.loads(proc.stdout)
+    except ValueError:
+        return {"ok": True, "warning": "couldn't read `agy usage --json`; starting anyway"}
+    buckets = {}
+    for group in ((data.get("command") or {}).get("data") or {}).get("groups") or []:
+        for b in group.get("buckets") or []:
+            if isinstance(b, dict) and str(b.get("id", "")).startswith("gemini-"):
+                buckets[b["id"]] = b
+    for bid, b in buckets.items():
+        frac = b.get("remaining_fraction")
+        if isinstance(frac, (int, float)) and frac <= 0:
+            window = {"5h": "five-hour", "weekly": "weekly"}.get(b.get("window"), b.get("window") or bid)
+            raise RuntimeError(f"The Gemini {window} limit is used up; it resets {_local(b.get('reset_time'))}. Alnair "
+                               "keeps AI credits off, so it won't start a session that would bill them. Try again then, "
+                               "or use `alnair` (Claude) or `alnair --model gpt` meanwhile.")
+    if not buckets:
+        return {"ok": True, "warning": "agy reported no Gemini quota", "buckets": {}}
+    return {"ok": True, "buckets": {k: v.get("remaining_fraction") for k, v in buckets.items()}}
+
+
+def missing_family_help(model: str, models: list[dict]) -> str:
+    """Extra advice when a family the plan should include is absent: agy then runs on an account or tier without it."""
+    fams = sorted({m.get("family") for m in models if m.get("family")})
+    m = GEMINI_ID.fullmatch(model) or ALIAS.fullmatch(model)
+    wanted = (m.group(2) if m and m.re is GEMINI_ID else m.group(1) if m else None)
+    if fams and wanted and wanted not in fams:
+        return (f" agy here offers only {', '.join(fams)}: it is likely signed in to an account or plan without that "
+                "model. Sign in to agy yourself with the Google AI Pro or Ultra account (Alnair never signs in).")
+    return ""
+
+
+# ---- after the session: the transcript and the session note ------------------------------------------------
+
+def brain_dir() -> Path:
+    return gemini_dir() / "antigravity-cli" / "brain"
+
+
+def find_transcript(run: Path, started: float, prompt: str = "") -> Path | None:
+    """The session's transcript.jsonl: the path the status line recorded (agy-session.json in the run folder), or
+    else the one conversation agy created after `started` (matched on the first prompt when there are several)."""
+    try:
+        rec = json.loads((run / "agy-session.json").read_text())
+        path = Path(rec.get("transcript_path") or "")
+        if rec.get("transcript_path") and path.is_file():
+            return path
+        conv = rec.get("conversation_id")
+        if conv and (brain_dir() / conv / ".system_generated/logs/transcript.jsonl").is_file():
+            return brain_dir() / conv / ".system_generated/logs/transcript.jsonl"
+    except (OSError, ValueError, AttributeError):
+        pass
+    found = []
+    try:
+        for conv in brain_dir().iterdir():
+            path = conv / ".system_generated" / "logs" / "transcript.jsonl"
+            if path.is_file() and path.stat().st_mtime >= started - 1 and conv.stat().st_mtime >= started - 5:
+                found.append(path)
+    except OSError:
+        return None
+    if len(found) > 1 and prompt:
+        found = [p for p in found if prompt[:200] in p.read_text(encoding="utf-8", errors="replace")]
+    return found[0] if len(found) == 1 else None
+
+
+def write_note(python: str, script: Path, *, run_id: str, transcript: Path, project: Path, env: dict,
+               timeout: int = 90) -> dict:
+    """Write the vault session note the way Claude's SessionEnd hook does, from agy's transcript."""
+    payload = json.dumps({"session_id": run_id, "transcript_path": str(transcript), "cwd": str(project),
+                          "hook_event_name": "SessionEnd"})
+    try:
+        proc = subprocess.run([python, str(script), "--stdin-payload", "--json"], input=payload, capture_output=True,
+                              text=True, timeout=timeout, env=env)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {"ok": False, "error": str(exc)}
+    try:
+        return json.loads(proc.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return {"ok": False, "error": (proc.stderr or proc.stdout or "no output").strip()[-400:]}
 
 
 def session_env(base: dict[str, str], updates: dict[str, str]) -> dict[str, str]:

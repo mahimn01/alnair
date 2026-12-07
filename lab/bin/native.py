@@ -64,6 +64,13 @@ def run_session(argv: list[str], env: Mapping[str, str]) -> int:
     if not WINDOWS:
         os.execve(argv[0], argv, env)  # replaces this process
         return 0
+    return run_child(argv, env)
+
+
+def run_child(argv: list[str], env: Mapping[str, str]) -> int:
+    """Run a session as a child on every OS and return its exit code, for a launcher with work to do after the
+    session ends (the Gemini backend writes its session note then). Ctrl+C is left to the child: this process
+    ignores SIGINT (and SIGBREAK on Windows) until the child exits."""
     child = dict(env)
     child.setdefault('PYTHONUTF8', '1')
     for stream in (sys.stdout, sys.stderr):

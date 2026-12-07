@@ -49,6 +49,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 from datetime import datetime, timezone
 from importlib.machinery import SourceFileLoader
@@ -668,7 +669,20 @@ def run_gemini(opt, passthrough: list[str]) -> int:
     if opt.print_mode and opt.task in {"", "demo"}:
         raise ValueError('alnair --model gemini --print needs a prompt: alnair --model gemini --print "..."')
     gb = load_gemini()
-    model, effort, checked = gb.resolve_model(opt.gemini_model or opt.gemini_alias, opt.effort, sync=not opt.dry_run)
+    # Code Mode: resolved like a Claude launch (flag, then ALNAIR_CODE_MODE), but agy has none, so the session runs
+    # without it and the request is recorded as unavailable rather than claimed.
+    code_on, code_source = catalog_lab_code_mode(opt.code_mode)
+    code_mode = {"requested": code_on, "source": code_source, "active": False,
+                 "reason": "agy has no Code Mode" if code_on else "turned off"}
+    requested = opt.gemini_model or (opt.gemini_alias if opt.gemini_alias != "gemini" else None)
+    routing = None
+    if requested is None and not os.environ.get("ALNAIR_GEMINI_MODEL") and opt.resume is None:
+        try:
+            routing = gb.route(opt.task if opt.task not in {"", "demo"} else "", REPO / "lab" / "plugin" / "hooks" / "register.js")
+        except (OSError, ValueError) as exc:  # a router that can't be read leaves the default model
+            routing = {"tier": "default", "alias": "neon", "reason": f"default route (router unreadable: {exc})"}
+        requested = routing["alias"]
+    model, effort, checked = gb.resolve_model(requested or opt.gemini_alias, opt.effort, sync=not opt.dry_run)
     project = opt.project.expanduser().resolve()
     research = not (opt.no_research or research_disabled_env())
     store = opt.store.expanduser().resolve() if opt.store else (Path(os.environ["CLP_STORE"]).expanduser() if os.environ.get("CLP_STORE") else None)
@@ -685,13 +699,17 @@ def run_gemini(opt, passthrough: list[str]) -> int:
         "CLAUDE_MEM_PROJECT": str(project),
         "ALNAIR_VAULT": str(VAULT),
         "ALNAIR_BACKEND": "gemini",
+        "ALNAIR_GEMINI_CODE_MODE": "unavailable" if code_on else "off",
+        "ALNAIR_GEMINI_MODEL_ID": model,
     }
     if store is not None:
         env_updates["CLP_STORE"] = str(store)
     if opt.research_home:
         env_updates["RESEARCH_HOME"] = str(opt.research_home.expanduser().resolve())
+    statusline = NATIVE.command_line([python, MEM_ROOT / "bin" / "gemini_statusline.py", "--run", run])
     argv_ = gb.launch(model=model, effort=effort, prompt=opt.task, resume=opt.resume, extra=passthrough,
-                      research=research, print_mode=opt.print_mode, output_format=opt.output_format)
+                      research=research, print_mode=opt.print_mode, output_format=opt.output_format,
+                      statusline=statusline)
     # agy has no Code Mode, and the session loses any API-key or Cloud billing variables.
     env = gb.session_env(dict(os.environ), env_updates)
     if opt.dry_run:
@@ -699,17 +717,46 @@ def run_gemini(opt, passthrough: list[str]) -> int:
                           "project": str(project), "sessionId": run_id, "research": research,
                           "agent": gb.ensure_agent(REPO, python, research, dry_run=True), "headless": opt.print_mode,
                           "argv": argv_, "codeModeEnv": env.get("CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"),
+                          "codeMode": code_mode, "routing": routing, "sessionNote": "written after agy exits",
                           "note": "No agy session or model request was started."}, indent=2))
         return 0
+    quota = gb.preflight()
     agent = gb.ensure_agent(REPO, python, research)
     meta = {"schema": 1, "backend": "gemini", "runId": run_id, "runDir": str(run), "project": str(project), "model": model,
-            "effort": effort, "headless": opt.print_mode, "agent": agent["path"],
+            "effort": effort, "headless": opt.print_mode, "agent": agent["path"], "codeMode": code_mode,
+            "routing": routing, "preflight": quota,
             "createdAt": datetime.now(timezone.utc).isoformat(), "clpRoot": str(CLP_ROOT)}
-    dump(STATE / run_id / "mem.json", meta)
+    dump(run / "mem.json", meta)
     ensure_session_ledger(run_id, str(project), run, store)
     os.chdir(project)  # agy works in the folder it starts in
-    print(f"Alnair · Gemini (agy) · {model} · run: {run}", file=sys.stderr if opt.print_mode else sys.stdout, flush=True)
-    return NATIVE.run_session(argv_, env)
+    out = sys.stderr if opt.print_mode else sys.stdout
+    words = "code mode n/a in agy" if code_on else "code mode off"
+    why = f" · {routing['reason']}" if routing else ""
+    print(f"Alnair · Gemini (agy) · {model}{why} · {words} · run: {run}", file=out, flush=True)
+    if quota.get("warning"):
+        print(f"alnair: {quota['warning']}", file=sys.stderr, flush=True)
+    started = time.time()
+    code = NATIVE.run_child(argv_, env)
+    meta["exitCode"] = code
+    transcript = gb.find_transcript(run, started, opt.task if opt.task not in {"", "demo"} else "")
+    if transcript is None:
+        meta["sessionNote"] = {"ok": False, "error": "no agy transcript found for this session"}
+    else:
+        meta["transcript"] = str(transcript)
+        meta["sessionNote"] = gb.write_note(python, CLP_ROOT / "bin" / "vault_session_note.py", run_id=run_id,
+                                            transcript=transcript, project=project, env=env)
+    dump(run / "mem.json", meta)
+    note = meta["sessionNote"]
+    if note.get("ok") and note.get("path"):
+        print(f"alnair: session note {note['path']}", file=sys.stderr, flush=True)
+    elif not note.get("ok"):
+        print(f"alnair: no session note ({note.get('error') or note.get('reason') or 'unknown'})", file=sys.stderr, flush=True)
+    return code
+
+
+def catalog_lab_code_mode(flag):
+    """(on, source) for Code Mode, by the same rule as a Claude launch (flag, then ALNAIR_CODE_MODE, default on)."""
+    return load_lab().code_mode_choice(flag, shell_environ())
 
 
 def gemini_names() -> set[str]:
@@ -864,7 +911,8 @@ def main(argv: list[str] | None = None) -> int:
         return run_codex(opt, passthrough)
     if gemini and session:
         if opt.code_mode:
-            print("alnair: Code Mode is a Claude Code feature, so this Gemini session runs without it.", file=sys.stderr)
+            print("alnair: Code Mode is a Claude Code feature (agy has none), so this Gemini session runs without it.",
+                  file=sys.stderr)
         return run_gemini(opt, passthrough)
     # Resolved only for a Claude session launch and before any run folder is made (a bad value stops here).
     code_request = catalog_lab.code_mode_choice(opt.code_mode, shell_environ()) if session else (True, "default")

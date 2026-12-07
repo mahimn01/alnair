@@ -70,6 +70,8 @@ def _mock_native_claude_metadata(monkeypatch):
                 return subprocess.CompletedProcess(args, 0, "1.5.25\n", "")
             if list(args[1:]) == ["models"]:
                 return subprocess.CompletedProcess(args, 0, AGY_MODELS_TEXT[0], "")
+            if list(args[1:]) == ["usage", "--json"]:
+                return subprocess.CompletedProcess(args, 0, AGY_USAGE_TEXT[0], "")
             raise AssertionError("Unit tests must not start an agy session")
         if name == "claude":
             # A Claude Code with Code Mode (2.1.323+); tests of the version check stub an older one themselves.
@@ -147,11 +149,26 @@ claude-opus-5-5-high\tClaude Opus 5.5 (High)
 AGY_MODELS_TEXT = [AGY_MODELS]
 
 
+def agy_usage(five_hour: float = 0.81, weekly: float = 0.88) -> str:
+    """What `agy usage --json` prints on a signed-in Google AI plan (shape from agy 1.5.25, trimmed)."""
+    import json
+    buckets = [{"id": "gemini-weekly", "name": "Weekly Limit Remaining", "window": "weekly", "remaining_fraction": weekly,
+                "reset_time": "2026-12-14T04:18:42Z"},
+               {"id": "gemini-5h", "name": "Five Hour Limit Remaining", "window": "5h", "remaining_fraction": five_hour,
+                "reset_time": "2026-12-08T00:15:15Z"}]
+    return json.dumps({"conversation_id": "", "status": "SUCCESS", "response": "Gemini Models\t...\n",
+                       "command": {"name": "usage", "data": {"groups": [{"name": "Gemini Models", "buckets": buckets}]}}})
+
+
+AGY_USAGE_TEXT = [agy_usage()]
+
+
 @pytest.fixture(autouse=True)
 def _agy_sandbox(monkeypatch, tmp_path_factory):
     """A private ~/.gemini and Gemini model catalog, and a stub `agy` on PATH that must never run (the guarded
     subprocess.run above answers --version and models). Tests never touch ~/.gemini or ~/.clp."""
     AGY_MODELS_TEXT[0] = AGY_MODELS
+    AGY_USAGE_TEXT[0] = agy_usage()
     home = tmp_path_factory.mktemp("gemini-home")
     bin_dir = tmp_path_factory.mktemp("agy-bin")
     if os.name == "nt":
@@ -163,6 +180,7 @@ def _agy_sandbox(monkeypatch, tmp_path_factory):
     monkeypatch.setenv("ALNAIR_GEMINI_HOME", str(home))
     monkeypatch.setenv("ALNAIR_GEMINI_CATALOG", str(tmp_path_factory.mktemp("gemini-catalog") / "gemini-model-catalog.json"))
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
-    for key in ("ALNAIR_GEMINI_MODEL", "GEMINI_API_KEY", "GOOGLE_API_KEY", "AGY_ADC_AUTH"):
+    for key in ("ALNAIR_GEMINI_MODEL", "ALNAIR_GEMINI_PREFLIGHT", "ALNAIR_CODE_MODE", "GEMINI_API_KEY", "GOOGLE_API_KEY",
+                "AGY_ADC_AUTH"):
         monkeypatch.delenv(key, raising=False)
     yield home

@@ -117,8 +117,14 @@ def test_model_gemini_builds_an_interactive_agy_session(capsys, tmp_path):
     assert out["backend"] == "gemini" and out["model"] == "gemini-4-neon-high" and out["headless"] is False
     assert Path(argv[0]).stem.lower() == "agy"
     assert flag(argv, "--agent") == "alnair" and flag(argv, "--model") == "gemini-4-neon-high"
-    assert json.loads(flag(argv, "--settings")) == {"useG1Credits": False, "modelProvider": "", "permissions": {
+    settings = json.loads(flag(argv, "--settings"))
+    status = settings.pop("statusLine")
+    assert settings == {"useG1Credits": False, "modelProvider": "", "permissions": {
         "allow": ["mcp(alnair_clp/*)", "mcp(alnair_research/*)"]}}
+    assert status["type"] == "command" and "gemini_statusline.py --run " in status["command"]
+    assert status["command"].endswith(out["sessionId"])
+    assert out["routing"] == {"tier": "default", "alias": "neon", "reason": "default route"}
+    assert out["codeMode"] == {"requested": True, "source": "default", "active": False, "reason": "agy has no Code Mode"}
     assert flag(argv, "--prompt-interactive") == "fix the failing test"
     assert "--print" not in argv and "--dangerously-skip-permissions" not in argv
     assert out["agent"]["dryRun"] is True and not Path(out["agent"]["path"]).exists()  # a dry run writes nothing
@@ -219,18 +225,221 @@ def test_missing_agy_says_how_to_install(monkeypatch, tmp_path):
     assert "isn't installed" in GB.status(REPO, "/usr/bin/python3")["error"]
 
 
-def test_a_launch_writes_the_agent_and_records_the_run(monkeypatch, tmp_path):
+FIXTURE = REPO / "claude-clp" / "tests" / "fixtures" / "agy-session.jsonl"
+
+
+def fake_agy(started, code=0, record=True):
+    """Stands in for NATIVE.run_child: what agy does to the run folder (its status line records the transcript)."""
+    def run_child(argv, env):
+        started.update(argv=argv, env=env)
+        if record:
+            (Path(env["CLAUDE_CLP_RUN_DIR"]) / "agy-session.json").write_text(json.dumps(
+                {"conversation_id": "c0ffee", "transcript_path": str(FIXTURE), "model": "gemini-4-carbon-high"}))
+        return code
+    return run_child
+
+
+def test_a_launch_writes_the_agent_runs_agy_as_a_child_and_writes_the_note(monkeypatch, tmp_path, capsys):
     synced()
-    started = {}
-    monkeypatch.setattr(L.NATIVE, "run_session", lambda argv, env: started.update(argv=argv, env=env) or 0)
+    started, notes = {}, []
+    monkeypatch.setattr(L.NATIVE, "run_session", lambda *a: pytest.fail("Gemini sessions run as a child"))
+    monkeypatch.setattr(L.NATIVE, "run_child", fake_agy(started, code=3))
+    monkeypatch.setattr(GB, "write_note", lambda *a, **kw: notes.append(kw) or {"ok": True, "path": "/vault/x.md"})
+    monkeypatch.setattr(L, "load_gemini", lambda: GB)
     monkeypatch.chdir(tmp_path)
-    assert L.main(["--model", "carbon", "--project", str(tmp_path), "hello"]) == 0
+    assert L.main(["--model", "carbon", "--project", str(tmp_path), "hello"]) == 3  # agy's exit code
     env = started["env"]
-    assert env["ALNAIR_BACKEND"] == "gemini" and env["CLAUDE_MEM_SESSION_ID"]
+    assert env["ALNAIR_BACKEND"] == "gemini" and env["CLAUDE_MEM_SESSION_ID"] and env["ALNAIR_GEMINI_CODE_MODE"] == "unavailable"
     meta = json.loads((L.STATE / env["CLAUDE_MEM_SESSION_ID"] / "mem.json").read_text())
-    assert meta["backend"] == "gemini" and meta["model"] == "gemini-4-carbon-high"
+    assert meta["backend"] == "gemini" and meta["model"] == "gemini-4-carbon-high" and meta["exitCode"] == 3
+    assert meta["transcript"] == str(FIXTURE) and meta["sessionNote"] == {"ok": True, "path": "/vault/x.md"}
+    assert meta["preflight"]["buckets"] == {"gemini-weekly": 0.88, "gemini-5h": 0.81}
+    assert meta["codeMode"]["active"] is False and meta["routing"] is None  # --model carbon is explicit
+    assert notes[0]["run_id"] == env["CLAUDE_MEM_SESSION_ID"] and notes[0]["transcript"] == FIXTURE
     agent = Path(meta["agent"])
     assert agent == GB.agents_dir() / "alnair.md" and GB.MARKER in agent.read_text()
+    io = capsys.readouterr()
+    assert "code mode n/a in agy" in io.out and "session note /vault/x.md" in io.err
+
+
+def test_no_transcript_means_no_note_and_says_so(monkeypatch, tmp_path, capsys):
+    synced()
+    monkeypatch.setattr(L.NATIVE, "run_child", fake_agy({}, record=False))
+    monkeypatch.setattr(GB, "write_note", lambda *a, **kw: pytest.fail("no transcript, no note"))
+    monkeypatch.setattr(L, "load_gemini", lambda: GB)
+    monkeypatch.chdir(tmp_path)
+    assert L.main(["--model", "neon", "--no-code-mode", "--project", str(tmp_path), "hi"]) == 0
+    io = capsys.readouterr()
+    assert "no session note (no agy transcript found" in io.err and "code mode off" in io.out
+
+
+def test_the_note_writer_makes_a_gemini_note_from_an_agy_transcript(tmp_path):
+    vault, store = tmp_path / "vault", tmp_path / "store"
+    env = {**os.environ, "CLAUDE_MEM_VAULT": str(vault), "CLP_STORE": str(store), "ALNAIR_BACKEND": "gemini",
+           "CLAUDE_MEM_STORE": str(store), "ALNAIR_GEMINI_CODE_MODE": "unavailable", "CLP_NO_REFRESH": "1"}
+    out = GB.write_note(L.tool_python(), L.CLP_ROOT / "bin" / "vault_session_note.py", run_id="run-abc12345",
+                        transcript=FIXTURE, project=tmp_path, env=env)
+    assert out.get("ok") is True, out
+    body = Path(out["path"]).read_text()
+    assert Path(out["path"]).is_relative_to(vault) and "# Gemini Session" in body and "agy has no Code Mode" in body
+
+
+def test_preflight_passes_on_a_healthy_plan_and_can_be_skipped(monkeypatch):
+    assert GB.preflight() == {"ok": True, "buckets": {"gemini-weekly": 0.88, "gemini-5h": 0.81}}
+    monkeypatch.setenv("ALNAIR_GEMINI_PREFLIGHT", "0")
+    conftest.AGY_USAGE_TEXT[0] = "Eligibility check failed"
+    assert GB.preflight()["skipped"]
+
+
+@pytest.mark.parametrize("text", [
+    "Eligibility check failed: Your current account is not eligible for Antigravity. Sign in at https://example.test\n",
+    "Error: not logged in\n",
+])
+def test_preflight_refuses_a_signed_out_or_ineligible_agy_and_never_signs_in(text):
+    conftest.AGY_USAGE_TEXT[0] = text
+    with pytest.raises(RuntimeError) as err:
+        GB.preflight()
+    msg = str(err.value)
+    assert "Sign in yourself" in msg and "Google AI Pro or Ultra" in msg and "never signs in" in msg
+
+
+def test_preflight_refuses_a_used_up_limit_with_its_reset_time():
+    conftest.AGY_USAGE_TEXT[0] = conftest.agy_usage(five_hour=0)
+    with pytest.raises(RuntimeError, match="five-hour limit is used up; it resets .*AI credits off"):
+        GB.preflight()
+
+
+def test_preflight_lets_an_unreadable_answer_through_with_a_warning():
+    conftest.AGY_USAGE_TEXT[0] = "something new\n"
+    assert "warning" in GB.preflight()
+
+
+def test_a_signed_out_agy_stops_the_launch_before_anything_is_written(monkeypatch, tmp_path):
+    synced()
+    conftest.AGY_USAGE_TEXT[0] = "Eligibility check failed: not eligible\n"
+    monkeypatch.setattr(L.NATIVE, "run_child", lambda *a: pytest.fail("agy must not start"))
+    with pytest.raises(RuntimeError, match="Sign in yourself"):
+        L.main(["--model", "neon", "--project", str(tmp_path), "hi"])
+    assert not (GB.agents_dir() / "alnair.md").exists()
+
+
+def test_an_account_without_neon_or_carbon_gets_sign_in_advice():
+    conftest.AGY_MODELS_TEXT[0] = "gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n"
+    synced()
+    with pytest.raises(ValueError, match="offers only hydrogen: it is likely signed in to an account or plan without"):
+        GB.resolve_model("carbon")
+    assert GB.resolve_model("hydrogen")[0] == "gemini-4-hydrogen-high"
+
+
+# ---- routing, Code Mode, status line ----------------------------------------------------------------------
+
+ROUTER = REPO / "lab" / "plugin" / "hooks" / "register.js"
+
+
+def test_routing_matches_the_labelled_prompts():
+    prompts = json.loads((REPO / "claude-mem" / "routing" / "labelled-prompts.json").read_text())
+    want = {"easy": "neon", "medium": "neon", "hard": "carbon", "extreme": "carbon"}
+    assert prompts and all(GB.route(p["prompt"], ROUTER)["alias"] == want[p["label"]] for p in prompts)
+    assert GB.route("place a limit order on IBKR", ROUTER)["tier"] == "financial"
+    assert GB.route("", ROUTER) == {"tier": "default", "alias": "neon", "reason": "default route (no prompt)"}
+
+
+@pytest.mark.parametrize("args,model,routed", [
+    (["--model", "gemini", "find the root cause of this race condition"], "gemini-4-carbon-high", "hard"),
+    (["--backend", "gemini", "rename a variable"], "gemini-4-neon-high", "default"),
+    (["--model", "neon", "find the root cause of this race condition"], "gemini-4-neon-high", None),
+    (["--gemini-model", "neon-low", "prove this theorem"], "gemini-4-neon-low", None),
+])
+def test_an_unpinned_gemini_session_is_routed_by_its_prompt(capsys, tmp_path, args, model, routed):
+    synced()
+    out = dry(capsys, *args[:-1], "--project", str(tmp_path), args[-1])
+    assert out["model"] == model and (out["routing"] or {}).get("tier") == routed
+
+
+def test_alnair_gemini_model_pins_the_model_over_routing(capsys, tmp_path, monkeypatch):
+    synced()
+    monkeypatch.setenv("ALNAIR_GEMINI_MODEL", "neon")
+    out = dry(capsys, "--model", "gemini", "--project", str(tmp_path), "prove the theorem")
+    assert out["model"] == "gemini-4-neon-high" and out["routing"] is None
+
+
+@pytest.mark.parametrize("args,env,requested,source", [
+    ([], None, True, "default"),
+    (["--no-code-mode"], None, False, "flag"),
+    ([], "0", False, "shell"),
+])
+def test_code_mode_is_resolved_like_claude_but_never_claimed(capsys, tmp_path, monkeypatch, args, env, requested, source):
+    synced()
+    if env is not None:
+        monkeypatch.setenv("ALNAIR_CODE_MODE", env)
+    monkeypatch.setattr(L, "shell_environ", lambda: dict(os.environ))
+    out = dry(capsys, "--model", "neon", *args, "--project", str(tmp_path))
+    assert out["codeMode"]["requested"] is requested and out["codeMode"]["active"] is False
+    assert out["codeMode"]["source"] == source
+
+
+def load_statusline():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("gemini_statusline", REPO / "claude-mem" / "bin" / "gemini_statusline.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+STATUS = {"conversation_id": "c0ffee", "transcript_path": "/x/transcript.jsonl",
+          "model": {"id": "gemini-4-carbon-high", "display_name": "Gemini 4 Carbon (High)", "effort": None},
+          "context_window": {"used_percentage": 14.2},
+          "quota": {"gemini-weekly": {"remaining_fraction": 0.88}, "gemini-5h": {"remaining_fraction": 0.1, "reset_in_seconds": 3720}},
+          "cycle_mode": "plan"}
+
+
+def test_statusline_shows_model_context_quota_and_code_mode():
+    lines = load_statusline().render(STATUS, {"ALNAIR_GEMINI_CODE_MODE": "unavailable", "CLAUDE_MEM_SESSION_ID": "abcdef123456"})
+    assert lines[0] == ("Alnair · Gemini · Gemini 4 Carbon (High) · ctx 14% · 5h 10% left · week 88% left · plan · "
+                        "code mode n/a (agy has none) · run abcdef12")
+    assert lines[1].startswith("⚠ Gemini 5h limit nearly used (10% left, resets in 1h02m)")
+
+
+def test_statusline_records_the_transcript_and_survives_bad_input(tmp_path, monkeypatch, capsys):
+    sl = load_statusline()
+    sl.record(tmp_path, STATUS)
+    assert json.loads((tmp_path / "agy-session.json").read_text())["transcript_path"] == "/x/transcript.jsonl"
+    import io
+    monkeypatch.setattr("sys.stdin", io.StringIO("not json"))
+    assert sl.main(["--run", str(tmp_path)]) == 0
+    assert "Alnair status unavailable" in capsys.readouterr().out
+
+
+def test_the_transcript_is_found_from_the_record_or_the_new_conversation(tmp_path):
+    import time
+    run = tmp_path / "run"
+    run.mkdir()
+    started = time.time()
+    conv = GB.brain_dir() / "c0ffee" / ".system_generated" / "logs"
+    conv.mkdir(parents=True)
+    (conv / "transcript.jsonl").write_text('{"step_index":0,"type":"USER_INPUT","content":"<USER_REQUEST>hi</USER_REQUEST>"}\n')
+    assert GB.find_transcript(run, started, "hi") == conv / "transcript.jsonl"  # no record: the one new conversation
+    assert GB.find_transcript(run, started + 3600) is None  # nothing newer than the launch
+    (run / "agy-session.json").write_text(json.dumps({"conversation_id": "c0ffee", "transcript_path": None}))
+    assert GB.find_transcript(run, started + 3600) == conv / "transcript.jsonl"
+
+
+def test_run_child_returns_the_exit_code_and_restores_ctrl_c(monkeypatch):
+    import signal
+    import subprocess
+    import sys
+    before = signal.getsignal(signal.SIGINT)
+    monkeypatch.setattr(subprocess, "call", lambda argv, env: 7 if signal.getsignal(signal.SIGINT) is signal.SIG_IGN else 0)
+    assert L.NATIVE.run_child([sys.executable, "-c", "pass"], {}) == 7
+    assert signal.getsignal(signal.SIGINT) is before
+
+
+def test_windows_statusline_command_is_quoted_for_cmd(monkeypatch):
+    monkeypatch.setattr(L.NATIVE, "WINDOWS", True)
+    cmd = L.NATIVE.command_line([r"C:\Users\me\alnair\.venv\Scripts\python.exe",
+                                 r"C:\Users\me\alnair\claude-mem\bin\gemini_statusline.py", "--run", r"C:\Users\me\.clp\run 1"])
+    assert cmd == ('C:/Users/me/alnair/.venv/Scripts/python.exe C:/Users/me/alnair/claude-mem/bin/gemini_statusline.py '
+                   '--run "C:/Users/me/.clp/run 1"')
 
 
 # ---- the agent file ---------------------------------------------------------------------------------------
