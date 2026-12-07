@@ -73,3 +73,14 @@ for the same reason it never picks GPT: there's no measured basis yet.
   `toolPermission` setting; Alnair doesn't map Claude's `--permission-mode` onto them.
 - **Windows** uses the same code path (`agy.exe` on PATH or in `~/.local/bin`, a child process as for Claude); it
   has unit tests but hasn't been run against a real agy on Windows.
+
+## What was checked against a real agy (1.5.25, macOS)
+
+- `agy models` parsing and the catalog: 20 ids, aliases `carbon`, `neon`, `hydrogen` resolved to the `-high` ids.
+- `alnair --model neon --print` and `alnair --model carbon --print --output-format stream-json`: agy started with
+  `--agent alnair` read from `~/.gemini/config/agents/`, served the requested model (its log and the stream's `init`
+  event name it), and each model called `alnair_clp/session_list` without a permission prompt. The Carbon session
+  listed the ledger entry the Neon session had just created, so the two share memory.
+- An agent's MCP servers inherit the session's environment; `${VAR}` in an agent's `env` block is passed literally.
+- The interactive TUI launch (`--prompt-interactive`) was checked only as a command line (dry run and unit tests),
+  not driven in a terminal.
