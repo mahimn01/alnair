@@ -8,6 +8,7 @@ Start with the [README](../README.md). These pages hold the detail it leaves out
 | [windows.md](windows.md) | Running on Windows, and how the guards read PowerShell and cmd |
 | [models.md](models.md) | Model routing, `--model`, `/lab-model`, the Fable check, new model aliases |
 | [codex.md](codex.md) | GPT models through the Codex CLI |
+| [gemini.md](gemini.md) | Gemini models through the Antigravity CLI, and how that backend is built |
 | [code-mode.md](code-mode.md) | Claude Code's experimental Code Mode: when it is on, when it is turned off, what changes |
 | [settings.md](settings.md) | Every key in `config.env` |
 | [demo/](demo/) | The script that records the terminal demo |

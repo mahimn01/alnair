@@ -6,6 +6,8 @@
 |---|---|---|
 | `ALNAIR_VAULT` | `~/Documents/Obsidian Vault` | where session notes go, and what `clp_tool.py init` indexes by default |
 | `ALNAIR_GPT_MODEL` | `gpt-6.2-astra` | the Codex model `--model gpt` uses |
+| `ALNAIR_GEMINI_MODEL` | routed (Neon or Carbon) | pins the agy model `--model gemini` uses (an id or a family alias) instead of routing |
+| `ALNAIR_GEMINI_PREFLIGHT` | `1` | `0` skips the `agy usage --json` sign-in and quota check before a Gemini session |
 | `CLP_STORE` | `~/.clp` | corpus copies and session ledgers |
 | `RESEARCH_HOME` | `~/.clp/research` | saved research sources and claims |
 | `RESEARCH_MAILTO` | unset | contact address sent to Crossref, OpenAlex and SEC. SEC full-text search wants one |

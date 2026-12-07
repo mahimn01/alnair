@@ -1,4 +1,28 @@
-# Gemini through the Antigravity CLI: design note
+# Gemini models through the Antigravity CLI
+
+Install the Antigravity CLI from https://antigravity.google/download and run `agy` once to sign in with the Google account that has your Google AI plan. Then:
+
+```sh
+alnair --model gemini "..."                         # routed: Neon High, or Carbon High for hard work
+alnair --model carbon "..."                         # the newest Carbon, High level (gemini-4-carbon-high)
+alnair --gemini-model neon-xhigh "..."              # a family with a level, or any id `agy models` lists
+alnair --model carbon --effort high "..."           # low, medium, high, xhigh or max
+alnair --model carbon --print "review this diff"    # one headless turn; --output-format text|json|stream-json
+alnair --model gemini --resume                      # agy --continue; --resume ID for agy --conversation ID
+alnair --model gemini -- --mode accept-edits        # anything after -- goes to agy
+alnair gemini-setup                                 # write Alnair's agy agent files now (launches do it anyway)
+alnair gemini-setup --remove                        # delete them (only the files Alnair wrote)
+```
+
+The session is the normal `agy` terminal UI on your Google plan. Alnair starts it with `--agent alnair`, a custom agent it writes to `~/.gemini/config/agents/alnair.md`: the CLP memory and research MCP servers, plus Alnair's guide as the agent's instructions. Plain `agy` sessions don't load it. For each session Alnair also passes `--settings` (agy never saves these) that turn AI credits off, keep the subscription as the model provider, and allow Alnair's own MCP tools next to your permission rules. It removes `GEMINI_API_KEY`, `GOOGLE_API_KEY` and `AGY_ADC_AUTH` from the session's environment, so a session can't move to API or Cloud billing. When the plan's five-hour or weekly Gemini limit runs out, agy says so and stops; Alnair never buys credits or retries.
+
+New Gemini models show up on their own. Alnair reads `agy models` once a day (or when agy changes, or on `alnair update`) into `~/.clp/gemini-model-catalog.json`. Any listed id works with `--gemini-model`, and ids shaped `gemini-<version>-<family>-<level>` also give a family alias (`carbon`, `neon`, `hydrogen`, ...) that becomes a `--model` choice. Set `ALNAIR_GEMINI_MODEL` in `config.env` to change the default.
+
+Inside agy, `/model` switches among the models agy lists. To use Claude or GPT you exit and run `alnair` or `alnair --model gpt`; inside Claude, `/lab-model gemini` says the same. All three share `~/.clp/sessions`, so `session_lookup` with `latest` picks up what another backend saved.
+
+Gemini sessions get session notes too: Alnair runs agy as a child and writes the vault note from agy's transcript when it exits. Unless you pin a model, `alnair --model gemini "..."` routes the first prompt with the Claude router's word lists: plain work goes to Neon, hard, financial or long-horizon work to Carbon. agy shows Alnair's status line (model, context, five-hour and weekly limits left, Code Mode). Before each session Alnair runs `agy usage --json` and stops with a clear message if agy is signed out, the account isn't eligible, or a limit is used up (`ALNAIR_GEMINI_PREFLIGHT=0` skips it); it never signs in for you. agy has no Code Mode, so a Gemini session runs without it and says `code mode n/a` instead of claiming it. What doesn't carry over: per-prompt routing, subagent rules and `--remote-control`. The design notes below explain how, and the gaps.
+
+## Design notes
 
 Alnair runs Gemini models the way it runs GPT: as a separate program on the user's own subscription, with the same
 memory and research tools and the same session ledger. The program is Google's Antigravity CLI (`agy`), signed in

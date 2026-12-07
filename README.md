@@ -3,9 +3,9 @@
 [![CI](https://github.com/mahimn01/alnair/actions/workflows/ci.yml/badge.svg)](https://github.com/mahimn01/alnair/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Claude Code and Codex with a model router, memory that survives compaction, and answers checked against their sources.**
+**Claude Code, Codex and Antigravity with a model router, memory that survives compaction, and answers checked against their sources.**
 
-Alnair is a launcher for the Claude Code and Codex command-line tools. It starts their normal interactive session on your own subscription and adds three things. It picks the Claude model for each task. It keeps what a long session settled in a ledger the model can read back. And it refuses an answer whose quote is not in the file or page it cites. It never edits `~/.claude`.
+Alnair is a launcher for the Claude Code, Codex and Antigravity (`agy`) command-line tools. It starts their normal interactive session on your own subscription and adds three things. It picks the Claude model for each task. It keeps what a long session settled in a ledger the model can read back. And it refuses an answer whose quote is not in the file or page it cites. It never edits `~/.claude`.
 
 ![Terminal recording: the verify gate indexes two sample notes, passes an answer that quotes them word for word, and refuses one where 25% became 20%](docs/demo/verify-gate.gif)
 
@@ -27,9 +27,9 @@ Alnair is the harness I use every day to deal with those three. It is still Clau
 - **Session memory that survives compaction.** Durable facts go into a ledger under `~/.clp/sessions/<id>/`, each with a file address and a SHA-256. A read whose hash no longer matches is refused, so stale memory can't come back as fact.
 - **A verify gate for your notes.** CLP (Context Ledger Protocol) indexes a copy of your notes folder. The model looks things up, reads the exact lines, and runs `verify` before presenting a claim. A claim whose quote isn't in the cited lines is refused. You can [try the gate yourself](#try-the-verify-gate-without-a-session) in half a minute.
 - **Research tools that need no API keys.** Papers (arXiv, OpenAlex, Crossref, Semantic Scholar), SEC filings, patents, court records, Wayback snapshots and market data. A research report only passes when every quote matches the saved source word for word.
-- **Claude and GPT in one harness.** `alnair --model gpt` runs the Codex CLI on your ChatGPT login with the same memory and research tools, and both write to the same session ledger.
+- **Claude, GPT and Gemini in one harness.** `alnair --model gpt` runs the Codex CLI on your ChatGPT login, and `alnair --model gemini` (or `carbon`, `neon`) runs Google's Antigravity CLI on your Google login, with the same memory and research tools. All of them write to the same session ledger.
 - **Session notes.** When a session stops, ends or compacts, a hook writes one Markdown note for it into your notes folder (Obsidian works). It only ever edits the notes it created.
-- **Interactive only, on your subscription.** `-p`/`--print`, `codex exec` and the other headless modes are refused, and there's no API-key fallback, so a session can't quietly start billing an API account.
+- **Interactive only, on your subscription.** `-p`/`--print`, `codex exec` and the other headless modes are refused for Claude and Codex, and there's no API-key fallback, so a session can't quietly start billing an API account. Gemini also allows `--print`, because the Google plan permits it; those sessions keep AI credits off and drop API keys too.
 
 The memory layer comes from my research on CLP. The protocol, its paper experiments and the measured results are in [mahimn01/context-ledger](https://github.com/mahimn01/context-ledger). This repo is the day-to-day harness built on it.
 
@@ -62,6 +62,8 @@ Everything the installer does:
 It never writes `~/.claude/settings.json`, `~/.claude.json` or anything else under `~/.claude`. If you would rather read before you run, [get.sh](get.sh) and [install.sh](install.sh) are short, or clone the repository and run `./install.sh` yourself. [docs/install.md](docs/install.md) covers the options, updating and [removing it](docs/install.md#removing-it).
 
 For GPT models, install the Codex CLI, run `codex login`, and start `alnair --model gpt`. Details are in [docs/codex.md](docs/codex.md).
+
+For Gemini models, install the [Antigravity CLI](https://antigravity.google/download), run `agy` once to sign in with Google, and start `alnair --model gemini`. Gemini sessions get the memory and research tools, session notes, Alnair's status line, and a choice of Neon or Carbon from the first prompt. Details are in [docs/gemini.md](docs/gemini.md).
 
 ### Where session notes go
 
@@ -117,7 +119,7 @@ alnair "fix the flaky test"   # start with a prompt
 alnair --model opus "..."     # pick the model yourself: auto (default), sonnet, opus, fable or gpt
 alnair --resume latest        # pick up the last run with the same memory tools
 alnair --dry-run "..."        # print the exact command and settings, start nothing
-alnair doctor                 # offline readiness report for Claude and Codex
+alnair doctor                 # offline readiness report for Claude, Codex and agy
 alnair --version
 ```
 
@@ -140,10 +142,12 @@ flowchart LR
     you(["You"]) --> launcher["alnair launcher"]
     launcher -->|default| claude["Claude Code<br/>interactive session"]
     launcher -->|"--model gpt"| codex["Codex CLI<br/>interactive session"]
+    launcher -->|"--model gemini"| agy["Antigravity CLI<br/>interactive session"]
     claude --- lab["Lab plugin<br/>model router, guards, status line"]
     claude --- tools
     codex --- tools
-    subgraph tools["Added to both"]
+    agy --- tools
+    subgraph tools["Added to all three"]
         clp["Memory tools<br/>lookup, read, verify, session ledger"]
         research["Research tools<br/>fetch, claim, report gate"]
         notes["Session-note hook"]
@@ -153,7 +157,7 @@ flowchart LR
     notes --> vault[("Your notes folder")]
 ```
 
-`alnair` is a Python launcher. For a Claude session it builds a settings layer for that one run, loads its plugins with `--plugin-dir`, and starts `claude`. Nothing is installed into Claude Code itself, which is why your plain `claude` command behaves as before. For a GPT session it starts `codex` with the same memory and research tools attached as MCP servers.
+`alnair` is a Python launcher. For a Claude session it builds a settings layer for that one run, loads its plugins with `--plugin-dir`, and starts `claude`. Nothing is installed into Claude Code itself, which is why your plain `claude` command behaves as before. For a GPT session it starts `codex` with the same memory and research tools attached as MCP servers. For a Gemini session it starts `agy` with an Alnair agent that carries those servers, and writes the session note itself when agy exits.
 
 - **Lab plugin** (Claude only). Reads each prompt and picks the model, shows a status line, and guards the session: no nested or headless sessions, and no writes to your Claude settings files.
 - **Memory tools.** `lookup`, `read` and `verify` over an indexed copy of your notes, plus a ledger for each session. Every address carries a hash of the lines it points at.
@@ -171,7 +175,7 @@ With `--model auto`, the default, the router reads your prompt:
 | brokerage or options-trading work | Sonnet, plus a required Opus review | high |
 | everything else | Sonnet | medium |
 
-Auto never picks GPT. Inside a session, `/lab-model auto|sonnet|opus|fable` sets the model for the next task. [docs/models.md](docs/models.md) has the rest: the Fable check, how new model aliases are picked up, and what subagents get.
+Auto never picks GPT or Gemini. Inside a session, `/lab-model auto|sonnet|opus|fable` sets the model for the next task. [docs/models.md](docs/models.md) has the rest: the Fable check, how new model aliases are picked up, and what subagents get.
 
 ## Compared with plain Claude Code
 
@@ -182,6 +186,7 @@ Auto never picks GPT. Inside a session, `/lab-model auto|sonnet|opus|fable` sets
 | Answers about your notes | Not checked | `verify` refuses a claim whose quote isn't in the cited lines |
 | Research | Web search and page fetches | Keyless source tools that save what they fetch, and a report gate that checks every quote |
 | GPT models | No | `alnair --model gpt` runs Codex with the same memory |
+| Gemini models | No | `alnair --model gemini` runs Antigravity with the same memory |
 | Record of a session | Transcript files | One Markdown note per session in your notes folder |
 | Headless runs (`-p`) | Yes | Refused |
 | Billing | Subscription or API key | Subscription logins only |
@@ -189,19 +194,19 @@ Auto never picks GPT. Inside a session, `/lab-model auto|sonnet|opus|fable` sets
 
 What you give up: headless mode, API-key use, and some simplicity. Alnair needs Python and Node, adds hooks and tools to every session, and turns on Claude Code's experimental Code Mode by default (`--no-code-mode` turns it off, and [docs/code-mode.md](docs/code-mode.md) explains it).
 
-Your plain `claude` and `codex` commands behave as before. The only lasting change outside Alnair's own folders is the two MCP servers in `~/.codex/config.toml`, which plain `codex` sessions can use too.
+Your plain `claude`, `codex` and `agy` commands behave as before. The only lasting changes outside Alnair's own folders are the two MCP servers in `~/.codex/config.toml`, which plain `codex` sessions can use too, and Alnair's agent files in `~/.gemini/config/agents/`, which only `alnair` sessions load.
 
 **Memory plugins that summarise past sessions** inject recalled text that the model can't check. Alnair's memory is addressed: every fact points at a file, a line range and a hash, and the verify gate refuses a quote that isn't there. Recall is weaker in exchange, because nothing gets remembered that wasn't written down.
 
 ## FAQ
 
-**Does it use my API key?** No. Claude sessions run on your Claude Code login and Codex sessions on your ChatGPT login. Alnair strips `OPENAI_API_KEY` and `CODEX_API_KEY` from Codex sessions. The only paid path is the optional `clp ask` command, which reads `CONTEXT_LEDGER_RESEARCH_API_KEY`, stops at a $5 daily cap, and isn't offered to Codex at all.
+**Does it use my API key?** No. Claude sessions run on your Claude Code login and Codex sessions on your ChatGPT login. Alnair strips `OPENAI_API_KEY` and `CODEX_API_KEY` from Codex sessions. Gemini sessions run on your Google login with AI credits off and `GEMINI_API_KEY`, `GOOGLE_API_KEY` and `AGY_ADC_AUTH` removed. The only paid path is the optional `clp ask` command, which reads `CONTEXT_LEDGER_RESEARCH_API_KEY`, stops at a $5 daily cap, and isn't offered to Codex at all.
 
 **Will it change my settings?** It never writes Claude Code's settings. It reads `~/.claude/settings.json` to build the run's layer and passes that layer with `--settings`, and the test suite checks that a launch leaves those files byte-identical. On the Codex side, the installer adds one marked block to `~/.codex/config.toml` after a backup, and `alnair codex-setup --remove` takes it out again.
 
 **How do I remove it?** Run `alnair codex-setup --remove`, delete the two links in `~/.local/bin`, and delete `~/alnair`. [docs/install.md](docs/install.md#removing-it) lists the data folders that are left for you to keep or delete.
 
-**Why no headless mode?** The subscription I built it on refuses headless calls with a 403, and silently falling back to an API key is how surprise bills happen. The same rule covers `codex exec`.
+**Why no headless mode?** The subscription I built it on refuses headless calls with a 403, and silently falling back to an API key is how surprise bills happen. The same rule covers `codex exec`. Gemini is the exception: the Google plan allows `agy --print`, and Alnair keeps AI credits off for it.
 
 **Does it need Obsidian?** No. Any folder of Markdown, text or Python files works as the notes corpus, and session notes are plain Markdown.
 
@@ -213,11 +218,11 @@ Alnair is young. The first release was on 2026-11-17, and [CHANGELOG.md](CHANGEL
 
 ## Documentation
 
-[docs/](docs/README.md) has the full pages: [install](docs/install.md), [everyday use](docs/usage.md), [model routing](docs/models.md), [Codex and GPT](docs/codex.md), [Code Mode](docs/code-mode.md), [settings](docs/settings.md) and [Windows](docs/windows.md).
+[docs/](docs/README.md) has the full pages: [install](docs/install.md), [everyday use](docs/usage.md), [model routing](docs/models.md), [Codex and GPT](docs/codex.md), [Gemini](docs/gemini.md), [Code Mode](docs/code-mode.md), [settings](docs/settings.md) and [Windows](docs/windows.md).
 
 The code is in five folders:
 
-- `claude-mem/` holds the `alnair` launcher (`bin/claude-lab-clp`), the Codex backend, the routing benchmark and an optional Rune terminal layout
+- `claude-mem/` holds the `alnair` launcher (`bin/claude-lab-clp`), the Codex and Gemini backends, the routing benchmark and an optional Rune terminal layout
 - `lab/` is the Claude session layer: model router, guards, status line and the optional account switcher ([lab/README.md](lab/README.md))
 - `claude-clp/` is the memory plugin, its MCP server for Codex, the session ledger and the session-note hook
 - `claude-research/` is the research plugin and its MCP server
