@@ -16,8 +16,11 @@ with a Google account. The code is `claude-mem/bin/gemini_backend.py`, next to t
 | Billing guard | no API key, no headless | strips `OPENAI_API_KEY`, forces ChatGPT login | strips `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `AGY_ADC_AUTH`; `--settings` turns AI credits off and keeps the subscription provider |
 | Headless | refused | refused | `--print` allowed (one turn); the Google subscription permits it and credits stay off |
 | Resume | lab run id or `latest` | `codex resume` | `agy --continue` or `--conversation ID` |
-| Code Mode | on by default | none | none |
-| Session notes | Stop/PreCompact/SessionEnd hooks | Codex hooks | not yet (see gaps) |
+| Code Mode | on by default | none | none: the request is resolved the same way and recorded as unavailable |
+| Session notes | Stop/PreCompact/SessionEnd hooks | Codex hooks | written by the launcher after agy exits, from agy's transcript |
+| Routing | per prompt, in the lab plugin | none | once, at launch, from the first prompt (Neon or Carbon) |
+| Status line | lab status line | Codex's own | `claude-mem/bin/gemini_statusline.py` through agy's `statusLine` setting |
+| Sign-in / quota check | none | none | `agy usage --json` before the session |
 
 ## Model discovery
 
@@ -61,18 +64,61 @@ of them write to `~/.clp/sessions`, so `session_lookup` with `latest` or a liste
 saved. Inside Claude, `/lab-model gemini` (or `carbon`, `neon`) explains the switch. Auto-routing never picks Gemini,
 for the same reason it never picks GPT: there's no measured basis yet.
 
+## Session notes
+
+agy's hooks live only in global, workspace or plugin `hooks.json`, so a hook would fire in every agy session. Instead
+the launcher runs agy as a child process (on every OS, with Ctrl+C left to agy) and, when agy exits, writes the vault
+note with the same `vault_session_note.py` Claude's SessionEnd hook uses. The note's session id is the Alnair run id,
+it is tagged `gemini-session` with source `alnair-gemini`, and its prompts, findings, model and changed files come
+from agy's `transcript.jsonl` (`USER_INPUT` steps, the text inside `<USER_REQUEST>`, `PLANNER_RESPONSE` text and
+edit-tool calls). The transcript is found from what the status line recorded (`agy-session.json` in the run folder),
+or else the one conversation agy created after the launch. agy 1.5.25 reports a `transcript_path` under
+`~/.gemini/antigravity/` that doesn't exist; the conversation id under `~/.gemini/antigravity-cli/brain/` does, so
+that is tried next. The format isn't a documented interface, so unknown lines are skipped. A note is written once,
+at the end: there is no mid-session Stop or PreCompact update, and a session killed with its terminal gets none.
+
+## Code Mode
+
+`alnair` resolves Code Mode for a Gemini session by the same rule as for Claude (`--code-mode`/`--no-code-mode`, then
+`ALNAIR_CODE_MODE`, default on). agy has no Code Mode, so the session always runs without it, and the result is
+recorded honestly instead of claimed: `codeMode` in `mem.json` and `--dry-run` output is `{requested, source,
+active: false, reason}`, the banner and status line say `code mode n/a` when it was requested and `code mode off`
+with `--no-code-mode`, and the note's Code Mode line says the same. A typed `--code-mode` also prints one line.
+
+## Routing
+
+When the model isn't pinned (`--model gemini` or `--backend gemini`, no `--gemini-model`, no `ALNAIR_GEMINI_MODEL`,
+not a resume), the first prompt picks the family with the Claude router's own word lists (`EXTREME`, `FINANCIAL`,
+`HARD`, read from `lab/plugin/hooks/register.js` at launch): plain work gets Neon, hard, financial or long-horizon
+work gets Carbon. On `claude-mem/routing/labelled-prompts.json` that sends all 24 easy and medium prompts to Neon and
+all 24 hard and extreme ones to Carbon. The choice and reason are in the banner, `mem.json` and `--dry-run`. agy
+can't change model between turns from outside, so later prompts don't re-route (use `/model` in agy).
+
+## Status line
+
+Each session's `--settings` sets agy's `statusLine` to `gemini_statusline.py --run <run folder>`. It shows the model,
+context use, the Gemini five-hour and weekly limits left, agy's mode, Code Mode and the run id, with a warning line
+when context passes 85% or a limit drops to 15%. It also records the conversation id for the session note. It never
+fails the session.
+
+## Sign-in and quota check
+
+Before a session (not a dry run) Alnair runs `agy usage --json`, which starts no conversation. If agy says it is
+signed out or the account isn't eligible, Alnair stops with a message to sign in yourself by running `agy` with the
+Google AI Pro or Ultra account; it never signs in, upgrades or buys credits. If the five-hour or weekly Gemini limit
+is at 0, it stops and says when it resets. A check that can't run (timeout, unknown output) warns and starts the
+session anyway. `ALNAIR_GEMINI_PREFLIGHT=0` skips it. An agy signed in to an account whose model list lacks Neon or
+Carbon (the Mac Studio's, on Dec 7 2026, lists only Hydrogen) gets the same sign-in advice when one of those is asked for.
+
 ## Gaps against the Claude backend
 
-- **Session notes.** agy has Stop and SessionEnd-style hooks only in global, workspace or plugin `hooks.json`, not per
-  agent or per session, and its transcript format isn't documented as stable. Writing a global hook would touch
-  every agy session, so notes are left out for now.
-- **Routing, the lab status line, subagent rules, Remote Control and Code Mode** are Claude Code features.
+- **Subagent rules, Remote Control, per-prompt routing and Code Mode** are Claude Code features.
 - **Quota.** Gemini models share a five-hour and a weekly limit on the Google plan. When they run out agy says so and
   stops; Alnair never turns credits on or retries.
 - **Permissions inside a session** follow agy's own mode (`--mode accept-edits|auto|plan` after `--`) and
   `toolPermission` setting; Alnair doesn't map Claude's `--permission-mode` onto them.
-- **Windows** uses the same code path (`agy.exe` on PATH or in `~/.local/bin`, a child process as for Claude); it
-  has unit tests but hasn't been run against a real agy on Windows.
+- **Windows** uses the same code path (`agy.exe` on PATH or in `~/.local/bin`, a child process, the status line run
+  by `cmd /c` with forward-slash paths); it has unit tests but hasn't been run against a real agy on Windows.
 
 ## What was checked against a real agy (1.5.25, macOS)
 
@@ -82,5 +128,10 @@ for the same reason it never picks GPT: there's no measured basis yet.
   event name it), and each model called `alnair_clp/session_list` without a permission prompt. The Carbon session
   listed the ledger entry the Neon session had just created, so the two share memory.
 - An agent's MCP servers inherit the session's environment; `${VAR}` in an agent's `env` block is passed literally.
-- The interactive TUI launch (`--prompt-interactive`) was checked only as a command line (dry run and unit tests),
-  not driven in a terminal.
+- Dec 7 2026, MacBook (Google AI Ultra): `alnair --model gemini --print "Find the root cause ..."` was routed to
+  Carbon (`hard or uncertain task`), answered, and left a Gemini note in a scratch vault. An interactive
+  `alnair --model neon "Reply exactly HI-OK ..."` driven in a pseudo-terminal showed agy's TUI with Alnair's status
+  line (`Alnair · Gemini · Gemini 4 Neon (High) · ctx 3% · 5h 76% left · week 86% left · auto · code mode n/a ...`),
+  answered `HI-OK`, exited on Ctrl+C with code 0, and the launcher then wrote the note from the transcript.
+- On a machine whose agy lists only Hydrogen, `alnair --model neon` stops with the sign-in advice before writing
+  anything.

@@ -30,7 +30,7 @@ const TOKEN_KEYS = ['input_tokens','output_tokens','cache_creation_input_tokens'
 const EFFORTS = ['low','medium','high','xhigh','max'];
 
 const GPT_SWITCH = 'GPT models run on the Codex backend, which is a separate session: exit and run `alnair --model gpt` (GPT-6.2-Astra by default; `--gpt-model <id>` for another model Codex lists). It uses your ChatGPT login and the same CLP memory, research tools and session notes. Come back with `alnair`.';
-const GEMINI_SWITCH = 'Gemini models run through the Antigravity CLI (agy), which is a separate session: exit and run `alnair --model gemini` (Gemini 4 Neon High by default; `--model carbon`, `--model neon` or `--gemini-model <id>` for another model agy lists). It uses your Google login with AI credits off, and the same CLP memory and research tools. Come back with `alnair`.';
+const GEMINI_SWITCH = 'Gemini models run through the Antigravity CLI (agy), which is a separate session: exit and run `alnair --model gemini` (Neon High, or Carbon High when the first prompt looks hard; `--model carbon`, `--model neon` or `--gemini-model <id>` for another model agy lists). It uses your Google login with AI credits off, and the same CLP memory and research tools. Come back with `alnair`.';
 
 export function redact(text) {
   return String(text).replace(/AIza[\w-]{25,}|sk-(?:ant|proj)-[\w-]{15,}|Bearer\s+[\w.-]{20,}/gi, '[REDACTED]');
