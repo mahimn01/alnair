@@ -267,6 +267,102 @@ def is_codex_transcript(transcript_path: Path) -> bool:
     return False
 
 
+AGY_STEP_TYPES = {"USER_INPUT", "PLANNER_RESPONSE", "GENERIC", "CHECKPOINT", "ERROR_MESSAGE", "TOOL", "SYSTEM"}
+AGY_EDIT_TOOLS = {"write_file", "edit_file", "write_to_file", "replace_file_content", "multi_replace_file_content",
+                  "sed_file", "notebook_edit"}
+AGY_PATH_ARGS = ("TargetFile", "Path", "AbsolutePath", "FilePath", "file_path", "path")
+AGY_REQUEST = re.compile(r"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", re.S)
+
+
+def _agy_value(value):
+    """agy writes tool arguments as JSON text ('"/a/b"'); plain values are kept."""
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except ValueError:
+            return value
+    return value
+
+
+def _agy_prompt(text: str) -> str:
+    """The user's words from an agy USER_INPUT step: the <USER_REQUEST> block when there is one, otherwise the
+    text without agy's own <...> metadata blocks."""
+    found = AGY_REQUEST.findall(text)
+    if found:
+        return "\n\n".join(t.strip() for t in found if t.strip())
+    return re.sub(r"<([A-Z_]+)>.*?</\1>", "", text, flags=re.S).strip()
+
+
+def parse_agy_transcript(transcript_path: Path) -> dict:
+    """The same summary as parse_transcript, from an Antigravity CLI transcript.jsonl (one step per line). The
+    format isn't a documented interface, so unknown lines are skipped rather than failing."""
+    prompts: list[str] = []
+    assistants: list[str] = []
+    findings: list[str] = []
+    files_changed: list[str] = []
+    model = None
+    with transcript_path.open(encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(obj, dict):
+                continue
+            typ, content = obj.get("type"), obj.get("content")
+            if typ == "USER_INPUT" and isinstance(content, str) and obj.get("source", "USER_EXPLICIT").startswith("USER"):
+                text = _agy_prompt(content)
+                if text:
+                    prompts.append(text[:MAX_PROMPT_CHARS])
+            elif typ == "PLANNER_RESPONSE":
+                model = obj.get("model") or model
+                if isinstance(content, str) and content.strip():
+                    assistants.append(content.strip()[:MAX_ASSISTANT_CHARS])
+                for call in obj.get("tool_calls") or []:
+                    if not isinstance(call, dict) or call.get("name") not in AGY_EDIT_TOOLS:
+                        continue
+                    args = call.get("args") if isinstance(call.get("args"), dict) else {}
+                    for key in AGY_PATH_ARGS:
+                        path = _agy_value(args.get(key))
+                        if isinstance(path, str) and path and path not in files_changed:
+                            files_changed.append(path)
+                            break
+    for text in assistants:
+        for ln in text.splitlines():
+            st = ln.strip()
+            if st.startswith(("- ", "* ", "# ", "ANSWER:", "Decision:", "Finding:", "Changed:", "Created:", "Updated:")):
+                findings.append(st[:MAX_FINDING_CHARS])
+    return {
+        "prompts": prompts[-MAX_PROMPTS:],
+        "assistants": assistants[-12:],
+        "findings": findings[-MAX_FINDINGS:],
+        "files_changed": files_changed[:MAX_FILES],
+        "cwd": None,
+        "session_id": None,
+        "model": model,
+        "backend": "gemini",
+        "error": None,
+    }
+
+
+def is_agy_transcript(transcript_path: Path) -> bool:
+    try:
+        with transcript_path.open(encoding="utf-8", errors="replace") as fh:
+            for _ in range(5):
+                line = fh.readline()
+                if not line:
+                    break
+                try:
+                    obj = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(obj, dict) and obj.get("type") in AGY_STEP_TYPES and "step_index" in obj:
+                    return True
+    except OSError:
+        return False
+    return False
+
+
 # Code Mode (Claude Code's experimental REPL tool; "Eval" is its older name) runs one model-written JavaScript
 # script that makes many tool calls. The transcript format of those inner calls is not a documented interface:
 # Claude Code 2.1.327 shows them live as "repl_tool_call" progress (ids start with "repl_") and keeps the
@@ -378,6 +474,12 @@ def parse_transcript(transcript_path: Path) -> dict:
         except OSError as exc:
             return {"prompts": [], "assistants": [], "findings": [], "files_changed": [], "cwd": None,
                     "session_id": None, "backend": "codex", "error": str(exc)}
+    if transcript_path.is_file() and is_agy_transcript(transcript_path):
+        try:
+            return parse_agy_transcript(transcript_path)
+        except OSError as exc:
+            return {"prompts": [], "assistants": [], "findings": [], "files_changed": [], "cwd": None,
+                    "session_id": None, "backend": "gemini", "error": str(exc)}
     return parse_claude_transcript(transcript_path)
 
 
@@ -565,6 +667,14 @@ CODE_MODE_SOURCES = {"flag": "the command-line flag", "shell": "ALNAIR_CODE_MODE
                      "config.env": "ALNAIR_CODE_MODE in config.env", "default": "the default", "run": "the run's record"}
 
 
+def gemini_code_mode_summary(environ: dict | None = None) -> str | None:
+    """What the Gemini launcher recorded about Code Mode (ALNAIR_GEMINI_CODE_MODE): agy has no Code Mode, so a
+    requested one is noted as unavailable rather than claimed."""
+    env = os.environ if environ is None else environ
+    return {"unavailable": "requested, but agy has no Code Mode (ran without it)", "off": "off"}.get(
+        env.get("ALNAIR_GEMINI_CODE_MODE") or "")
+
+
 def code_mode_summary(environ: dict | None = None) -> str | None:
     """How the launcher set Code Mode for this session, in plain words, from the run's runtime.json (the folder
     in CLAUDE_CLP_RUN_DIR or CLAUDE_LAB_RUN_DIR). None outside an Alnair run or when the run has no record.
@@ -619,20 +729,23 @@ def render_note(
         if e not in seen:
             seen.add(e)
             ev_list.append(e)
-    codex = parsed.get("backend") == "codex" or os.environ.get("ALNAIR_BACKEND") == "codex"
-    code_mode = None if codex else code_mode_summary()
+    backend = parsed.get("backend") if parsed.get("backend") in {"codex", "gemini"} else os.environ.get("ALNAIR_BACKEND")
+    codex = backend == "codex"
+    gemini = backend == "gemini"
+    label = "Codex" if codex else "Gemini" if gemini else "Claude"
+    code_mode = gemini_code_mode_summary() if gemini else None if codex else code_mode_summary()
     lines = [
         "---",
-        "tags: [codex-session, alnair]" if codex else "tags: [claude-session, claude-lab-clp]",
+        "tags: [codex-session, alnair]" if codex else "tags: [gemini-session, alnair]" if gemini else "tags: [claude-session, claude-lab-clp]",
         f"session_id: {session_id}",
         f"created: {created_at}",
         f"updated: {updated_at}",
         f"timezone: {TZ}",
-        "source: alnair-codex" if codex else "source: claude-lab-clp",
+        "source: alnair-codex" if codex else "source: alnair-gemini" if gemini else "source: claude-lab-clp",
         f"hooks: [{', '.join(ev_list)}]",
         "---",
         "",
-        f"# {'Codex' if codex else 'Claude'} Session · {session_id[:8]}",
+        f"# {label} Session · {session_id[:8]}",
         "",
         *([f"- **Model:** `{parsed['model']}`"] if parsed.get("model") else []),
         *([f"- **Code Mode:** {code_mode}"] if code_mode else []),

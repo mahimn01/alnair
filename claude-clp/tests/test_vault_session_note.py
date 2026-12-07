@@ -250,6 +250,29 @@ def test_codex_rollout_becomes_a_codex_session_note(vsn, vault_env, tmp_path: Pa
     assert hashlib.sha256(pre.read_bytes()).hexdigest() == pre_hash
 
 
+AGY_FIXTURE = ROOT / "tests" / "fixtures" / "agy-session.jsonl"
+
+
+def test_agy_transcript_becomes_a_gemini_session_note(vsn, vault_env, tmp_path: Path, capsys, monkeypatch):
+    vault, store, pre, pre_hash = vault_env
+    monkeypatch.setenv("ALNAIR_GEMINI_CODE_MODE", "unavailable")
+    parsed = vsn.parse_transcript(AGY_FIXTURE)
+    assert parsed["backend"] == "gemini" and parsed["model"] == "gemini-4-carbon-high"
+    assert parsed["prompts"] == ["Add a --verbose flag to cli.py and note the decision"]
+    assert parsed["files_changed"] == ["/tmp/agy-proj/cli.py"]
+    assert "- Decision: --verbose prints each step" in parsed["findings"]
+    payload = tmp_path / "hook.json"
+    payload.write_text(json.dumps({"session_id": "agy-run-1234", "transcript_path": str(AGY_FIXTURE), "cwd": "/tmp/agy-proj",
+                                   "hook_event_name": "SessionEnd"}))
+    assert vsn.main(["--payload-file", str(payload), "--vault", str(vault), "--store", str(store), "--no-refresh", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["ok"] is True
+    body = next((vault / "Claude Sessions").glob("*.md")).read_text()
+    assert "# Gemini Session" in body and "tags: [gemini-session, alnair]" in body and "source: alnair-gemini" in body
+    assert "`gemini-4-carbon-high`" in body and "agy has no Code Mode" in body
+    assert "ADDITIONAL_METADATA" not in body and "SECRETSECRETSECRET" not in body
+    assert hashlib.sha256(pre.read_bytes()).hexdigest() == pre_hash
+
+
 def test_codex_mode_prints_json_even_when_it_fails(vsn, tmp_path: Path, capsys, monkeypatch):
     monkeypatch.delenv("CLAUDE_MEM_SESSION_ID", raising=False)
     assert vsn.main(["--vault", str(tmp_path / "v"), "--store", str(tmp_path / "s"), "--no-refresh", "--codex"]) == 0
