@@ -85,7 +85,9 @@ def _mock_native_claude_metadata(monkeypatch):
     yield
 
 
-CODEX_MODELS = {"fetched_at": "2026-11-17T00:00:00Z", "client_version": "0.169.0", "models": [
+CODEX_MODELS = {"fetched_at": "2026-12-22T00:00:00Z", "client_version": "0.169.0", "models": [
+    {"slug": "gpt-6.3-astra", "display_name": "GPT-6.3-Astra", "visibility": "list",
+     "supported_reasoning_levels": [{"effort": e} for e in ("low", "medium", "high", "xhigh", "max", "ultra", "persistent")]},
     {"slug": "gpt-6.2-sol", "display_name": "GPT-6.2-Sol", "visibility": "list",
      "supported_reasoning_levels": [{"effort": e} for e in ("low", "medium", "high", "xhigh", "max", "ultra")]},
     {"slug": "gpt-6.2-astra", "display_name": "GPT-6.2-Astra", "visibility": "list",

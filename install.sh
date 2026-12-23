@@ -78,7 +78,7 @@ if [ ! -f "$CONFIG" ]; then
     say "# RESEARCH_HOME=~/.clp/research"
     say "# ALNAIR_TZ=America/Toronto"
     say "# RESEARCH_MAILTO=you@example.com"
-    say "# ALNAIR_GPT_MODEL=gpt-6.2-astra"
+    say "# ALNAIR_GPT_MODEL=gpt-6.3-astra"
     say "# ALNAIR_LAB_ROOT=$REPO/lab"
   } > "$CONFIG"
   chmod 600 "$CONFIG"

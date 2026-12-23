@@ -33,7 +33,7 @@ cd ~/alnair
 ./install.sh
 alnair doctor
 alnair                  # Claude
-alnair --model gpt      # GPT-6.2-Astra through Codex
+alnair --model gpt      # GPT-6.3-Astra through Codex
 ```
 
 `install.sh` links `alnair` and `claude-lab-clp` (the old name) into `~/.local/bin`, creates `~/.clp` and the run folders under `~/.local/state`, makes a Python venv inside the checkout, and writes `~/.config/alnair/config.env` once. When `codex` is on your PATH it also adds Alnair's two MCP servers to `~/.codex/config.toml` between marker comments, saving `config.toml.alnair-backup-<time>` first. It's safe to run again. It never writes `~/.claude/settings.json`, `~/.claude.json` or anything else under `~/.claude`.

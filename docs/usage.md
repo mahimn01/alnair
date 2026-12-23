@@ -4,6 +4,7 @@
 alnair                        # Claude session in the current folder
 alnair "fix the flaky test"   # start with a prompt
 alnair --resume latest        # pick up the last run with the same memory tools
+alnair --list-models          # model IDs, launch aliases and Codex efforts
 alnair demo                   # small demo project plus a sample notes corpus
 alnair doctor                 # offline readiness report for Claude and Codex, no model call
 alnair --dry-run "..."        # print the exact command and settings, start nothing

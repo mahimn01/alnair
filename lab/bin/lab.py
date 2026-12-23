@@ -310,7 +310,8 @@ def sync_models(force: bool = False) -> dict:
     return status
 
 def model_choices() -> list[str]:
-    return ['auto', *model_catalog()['models']]
+    models = model_catalog()['models']
+    return list(dict.fromkeys(['auto', *models, *(entry['id'] for entry in models.values())]))
 
 HEADLESS_DISABLED = 'Headless is disabled because the Claude subscription refuses it (403 oauth_not_allowed_for_organization). Use an interactive session; no API-key fallback is permitted.'
 
@@ -334,7 +335,7 @@ def run_models(cfg: dict) -> list[str]:
     override = cfg.get('modelOverride') or 'auto'
     if override != 'auto':
         return [models[override]['id']] if override in models else [override]
-    return [models['sonnet']['id'], models['opus']['id']] + ([models['fable']['id']] if cfg.get('fableAvailable') else [])
+    return [models['sonnet']['id'], models['opus']['id']]
 
 
 def settings_layers(run: Path, cfg: dict) -> tuple[list[dict], list[dict]]:
@@ -501,15 +502,15 @@ def choose_route(prompt: str, model: str, available: bool, execution_mode: str =
     if execution_mode != 'interactive':
         raise ValueError(HEADLESS_DISABLED)
     # One policy implementation for CLI startup and plugin turn routing.
-    if model == 'fable' and not available:
+    catalog = model_catalog()
+    if model in ('fable', catalog['models']['fable']['id']) and not available:
         raise ValueError('Fable unavailable in '+execution_mode+' mode on this subscription; run claude-lab-clp fable-check after access changes.')
-    script = "import {route} from " + json.dumps((ROOT / 'plugin/hooks/register.js').as_uri()) + ";const a=JSON.parse(process.argv[1]);console.log(JSON.stringify(route(a.prompt,a.model,false,a.available)));"
-    result = subprocess.run(['node', '--input-type=module', '-e', script, json.dumps({'prompt':prompt,'model':model,'available':available})], capture_output=True, text=True, check=True)
-    decision = json.loads(result.stdout)
-    for entry in model_catalog()['models'].values():
-        if entry['id'] == decision['model']:
-            decision['modelAlias'] = entry['alias']; break
-    return decision
+    script = ("import {route,useCatalog} from " + json.dumps((ROOT / 'plugin/hooks/register.js').as_uri()) +
+              ";const a=JSON.parse(process.argv[1]);useCatalog(a.catalog);"
+              "console.log(JSON.stringify(route(a.prompt,a.model,false,a.available,true)));")
+    args = {'prompt':prompt, 'model':model, 'available':available, 'catalog':catalog}
+    result = subprocess.run(['node', '--input-type=module', '-e', script, json.dumps(args)], capture_output=True, text=True, check=True)
+    return json.loads(result.stdout)
 
 def pin_route(previous: dict | None, decision: dict) -> dict:
     if previous and previous.get('pinned') and previous['model'] != decision['model']:
@@ -558,7 +559,9 @@ def settings(run: Path, home: bool = False, full_tools: bool = False, execution_
     # Effort comes from modelSettings only (no top-level effortLevel); xhigh needs /lab-model opus or /effort.
     # The per-agent cacheTtl (implementer 1h, investigator 5m) applies only while subagentPromptCacheTtl is unset.
     models = model_catalog()['models']
-    out['availableModels'] = list(dict.fromkeys(v for entry in models.values() for v in (entry['alias'], entry['id'])))
+    available = fable_available(execution_mode)
+    out['availableModels'] = list(dict.fromkeys(v for alias, entry in models.items() if alias != 'fable' or available
+                                            for v in (entry['alias'], entry['id'])))
     out.update({'model': models['sonnet']['id'], 'advisorModel': models['sonnet']['advisor'],
                 'modelSettings': {v['id']:{'effortLevel':v['effort']} for k,v in models.items() if k != 'fable'},
                 'ultracode': False, 'disableWorkflows': True,
@@ -577,9 +580,8 @@ def settings(run: Path, home: bool = False, full_tools: bool = False, execution_
                         'CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL': models['sonnet']['id'],
                         'CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS': '4',
                         'MAX_MCP_OUTPUT_TOKENS': '8000', 'CLAUDE_CODE_GOAL_CHECKIN_MINUTES': '0'}})
-    if fable_available(execution_mode):
-        out['advisorModel'] = models['fable']['alias']
-        out['modelSettings'][FABLE_MODEL] = {'effortLevel':'xhigh'}
+    if available:
+        out['modelSettings'][models['fable']['id']] = {'effortLevel':'xhigh'}
     return out
 
 
@@ -588,7 +590,7 @@ def prepare(project: Path, mode: str, model: str, run: Path | None = None, full_
         raise ValueError(HEADLESS_DISABLED)
     sync_models()
     execution_mode = 'interactive'
-    if model == 'fable' and not fable_available(execution_mode):
+    if model in ('fable', model_catalog()['models']['fable']['id']) and not fable_available(execution_mode):
         choose_route('', model, False, execution_mode)
     project = project.expanduser().resolve()
     if not project.is_dir():
@@ -692,9 +694,11 @@ def launch_command(run: Path, prompt: str = '', resume: bool = False, load_auth:
     layer = json.loads((run / 'settings.json').read_text())
     layer['model'] = decision['model']
     layer['modelSettings'].setdefault(decision['model'], {})['effortLevel'] = decision['effort']
-    if available or decision['model'] == FABLE_MODEL:
-        layer['advisorModel'] = decision['model'] if decision.get('actualModelPinned') and decision['model'].startswith('claude-fable-') else model_catalog()['models']['fable']['alias']
-        layer['modelSettings'][FABLE_MODEL] = {'effortLevel':'xhigh'}
+    if 'availableModels' in layer and decision['model'] not in layer['availableModels']:
+        # A resumed conversation can be pinned to a previous release.
+        layer['availableModels'].append(decision['model'])
+    if decision['model'].startswith('claude-fable-'):
+        layer['advisorModel'] = decision['model'] if decision.get('actualModelPinned') else 'fable'
     if not resume or load_auth:
         metrics['route'] = decision
         # Empty interactive launches let the first actual prompt select the model.
@@ -739,7 +743,7 @@ def launch_command(run: Path, prompt: str = '', resume: bool = False, load_auth:
     # the lab drops (measured +10.6k tokens); home launches therefore load no settings files besides the lab's.
     sources = '' if cfg.get('homeWorkspace') else 'project,local'
     argv = [str(CLAUDE), '--setting-sources', sources, '--settings', str(run / 'settings.json'),
-            '--plugin-dir', str(ROOT / 'plugin'), '--model', decision['model'] if decision.get('actualModelPinned') or decision['model'].startswith('claude-fable-') else decision.get('modelAlias',decision['model']), *compact,
+            '--plugin-dir', str(ROOT / 'plugin'), '--model', decision['model'] if decision.get('actualModelPinned') else decision.get('modelAlias',decision['model']), *compact,
             '--append-system-prompt', core + '\n\n' + task_instructions + '\nTask artifacts: ' + str(run),
             '--name', 'Claude Lab ' + cfg['mode']]
     if resume:
@@ -995,7 +999,7 @@ def main() -> int:
             ['input_tokens','output_tokens','cache_read_input_tokens','cache_creation_input_tokens'],rates[model])),4)
                for model,values in metrics.get('models',{}).items() if model in rates}
         print(json.dumps({'run': str(run), 'runtime': json.loads((run/'runtime.json').read_text()),'metrics':metrics,
-                          'api_equivalent_usd':costs,'pricing_note':'Published 2026-10-13 rates; assumes 1h cache writes. This is an estimate, not your bill or Max allowance. Unknown served models are omitted.'},indent=2)); return 0
+                          'api_equivalent_usd':costs,'pricing_note':'Catalog API rates assume 1h cache writes. Estimates exclude unknown models and do not measure subscription usage.'},indent=2)); return 0
     if opt.command == 'rate':
         if not opt.run or opt.quality is None:parser.error('rate requires --run and --quality 0–5')
         dump(opt.run/'feedback.json',{'quality':opt.quality,'manualCorrections':opt.corrections,'notes':scrub(opt.text)[:2000]})

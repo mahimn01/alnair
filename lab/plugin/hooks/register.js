@@ -29,20 +29,34 @@ const SOFT_BUDGET = {workers:4, reviews:2, tokens:2e6};
 const TOKEN_KEYS = ['input_tokens','output_tokens','cache_creation_input_tokens'];
 const EFFORTS = ['low','medium','high','xhigh','max'];
 
-const GPT_SWITCH = 'GPT models run on the Codex backend, which is a separate session: exit and run `alnair --model gpt` (GPT-6.2-Astra by default; `--gpt-model <id>` for another model Codex lists). It uses your ChatGPT login and the same CLP memory, research tools and session notes. Come back with `alnair`.';
+const GPT_SWITCH = 'Exit and run `alnair --model gpt` for your Codex default or `alnair --model astra` for Astra. Codex uses your ChatGPT login and shares Alnair memory, research tools and session notes. Use /model inside Codex or --gpt-model <id> at launch.';
 const GEMINI_SWITCH = 'Gemini models run through the Antigravity CLI (agy), which is a separate session: exit and run `alnair --model gemini` (Neon High, or Carbon High when the first prompt looks hard; `--model carbon`, `--model neon` or `--gemini-model <id>` for another model agy lists). It uses your Google login with AI credits off, and the same CLP memory and research tools. Come back with `alnair`.';
 
 export function redact(text) {
   return String(text).replace(/AIza[\w-]{25,}|sk-(?:ant|proj)-[\w-]{15,}|Bearer\s+[\w.-]{20,}/gi, '[REDACTED]');
 }
 
-// Routes the lead on the user's own words. Sonnet is the default; hard questions get a
-// Opus xhigh lead, and financial work adds a mandatory Opus review.
-export function route(text, override = 'auto', financialTask = false, fableAvailable = false) {
+function modelEntry(choice) {
+  return Object.values(CATALOG.models).find(m => m.alias === choice || m.id === choice);
+}
+
+// Startup and the plugin use the same policy. Only family choices follow the CLI alias.
+export function route(text, override = 'auto', financialTask = false, fableAvailable = false, useAliases = false) {
+  const choice = modelEntry(override)?.alias || override;
+  const decision = pickLead(text, choice, financialTask, fableAvailable);
+  if (useAliases && override !== decision.model && !isFable(decision.model)) {
+    const entry = modelEntry(decision.model);
+    if (entry) decision.modelAlias = entry.alias;
+  }
+  return decision;
+}
+
+function pickLead(text, override, financialTask, fableAvailable) {
   const financial = financialTask || FINANCIAL.test(text);
   const hard = HARD.test(text);
   if (override === 'fable' && !fableAvailable) throw new Error('Fable unavailable; run claude-lab-clp fable-check after access is restored.');
-  if (override === 'fable' || (override === 'auto' && EXTREME.test(text))) return {model:fableAvailable ? FABLE : OPUS, effort:'xhigh', tier:'extreme', eligibleModel:FABLE, reason:fableAvailable ? (override === 'fable' ? 'user override' : 'fable-eligible; extreme complexity or long horizon') : 'fable-eligible; fable unavailable', financial, hard:true};
+  if (override === 'fable') return {model:FABLE, effort:'xhigh', tier:'extreme', reason:'user override', financial, hard:true};
+  if (override === 'auto' && EXTREME.test(text)) return {model:OPUS, effort:'xhigh', tier:'extreme', reason:'extreme complexity or long horizon', financial, hard:true};
   if (!['auto','sonnet','opus','fable'].includes(override) && CATALOG.models[override]) return {model:CATALOG.models[override].id,effort:CATALOG.models[override].effort,reason:'user override; discovered alias',financial,hard};
   if (override === 'opus') return {model: OPUS, effort: 'xhigh', reason: 'user override', financial, hard};
   if (override === 'auto' && hard) return {model:OPUS,effort:'xhigh',reason:'hard or uncertain task',financial,hard};
@@ -52,7 +66,9 @@ export function route(text, override = 'auto', financialTask = false, fableAvail
 }
 
 export function pinRoute(previous, decision) {
-  return previous?.pinned && previous.model !== decision.model ? {...previous, financial:previous.financial || decision.financial, candidateModel:decision.model, candidateReason:decision.reason, pinned:true} : {...decision,pinned:true};
+  if (previous?.pinned && previous.model !== decision.model) return {...previous, financial:previous.financial || decision.financial, candidateModel:decision.model, candidateReason:decision.reason};
+  if (previous?.pinned && previous.actualModelPinned) return {...previous,...decision,actualModelPinned:true};
+  return {...decision,pinned:true};
 }
 
 // The router picks every worker's model (agent files carry no model line): Opus only for
@@ -1346,12 +1362,29 @@ let lock = Promise.resolve();
     });
   }
 
+const astraModel = () => cfg.astraModel || 'gpt-6.3-astra';
+
+function modelMenu() {
+  const choices = Object.values(CATALOG.models).map(m =>
+    `  ${m.alias.padEnd(9)}${m.id}${m.alias === 'fable' && !cfg.fableAvailable ? ' (unavailable)' : ''}`);
+  return [
+    `Claude Code · ${state.route?.model || 'awaiting task'} · override ${cfg.modelOverride || 'auto'}`,
+    '  auto     Sonnet for routine work, Opus for hard or long tasks',
+    ...choices,
+    'Use /lab-model <alias or id> for the next task. Add "now" to switch immediately.',
+    'Fable requires a separate launch with alnair --model fable.',
+    `Codex · alnair --model astra (${astraModel()}) or --model gpt for your default`,
+    'Antigravity · alnair --model gemini'
+  ].join('\n');
+}
+
 export function register(on) {
   on('session.start', async ($, e, next) => {
     await change($, () => {});
     for (const [name, description, argumentHint] of [
       ['lab-status','Show routes, usage counters, and task evidence',''],
-      ['lab-model','Choose the lead model for the next task (add "now" to switch immediately); gpt explains the Codex backend','auto|sonnet|opus|fable|gpt [now]'],
+      ['lab-model','List models or choose the lead for the next task. Add "now" to switch immediately.',
+        ['auto',...Object.keys(CATALOG.models),'astra','gpt','gemini'].join('|') + ' [now]'],
       ['lab-new','Archive the current task and start a fresh handoff',''],
       ['lab-project','Choose the work folder used for code verification','/absolute/path'],
       ['lab-verify','Run recorded acceptance checks through the normal Bash tool','']
@@ -1406,14 +1439,9 @@ export function register(on) {
       const chosen = await change($, async () => {
         // Route on the user's words only; project paths are not task signals.
         const previous = state.route?.pinned ? state.route : null;
-        const decision = route(e.text, cfg.modelOverride, Boolean(state.route?.financial), Boolean(cfg.fableAvailable));
-        if (cfg.executionMode === 'headless' && !cfg.fableAvailable && decision.tier === 'extreme') decision.reason = 'fable-eligible; fable not available headless on this subscription';
-        if (cfg.catalogAliases) {
-          const entry=Object.values(CATALOG.models).find(m=>m.id===decision.model);
-          if (entry) decision.modelAlias=entry.alias;
-        }
+        const decision = route(e.text, cfg.modelOverride, Boolean(state.route?.financial), Boolean(cfg.fableAvailable), cfg.catalogAliases);
         // The lead model is pinned for the task: switching it mid-session rebuilds the prompt cache.
-        // Effort may follow the prompt, because 5.5 models keep the cache across effort changes.
+        // Effort can still follow the prompt.
         state.route = pinRoute(previous, decision);
         if (!state.hasBrief) {
           await $.fs.write(run + '/brief.md', '# Task brief\n\n' + redact(e.text).slice(0,4000));
@@ -1680,17 +1708,18 @@ export function register(on) {
     if (e.command === 'lab-project') return {text:(await selectProject($,e.args)).result};
     if (e.command === 'lab-verify') return {text:JSON.stringify((await runVerify($)).result)};
     if (e.command === 'lab-model') {
-      const [choice, when = ''] = e.args.trim().split(/\s+/);
-      if (['gpt','codex'].includes(choice)) return {text:GPT_SWITCH};
+      const [choice, when = '', extra] = (e.args || '').trim().split(/\s+/);
+      if (!choice || choice === 'list') return {text:modelMenu()};
+      if (['gpt','codex','astra',astraModel()].includes(choice)) return {text:GPT_SWITCH};
       if (['gemini','agy','antigravity','carbon','neon','hydrogen'].includes(choice)) return {text:GEMINI_SWITCH};
-      if (!['auto',...Object.keys(CATALOG.models)].includes(choice) || !['','now'].includes(when)) return {text:'Use /lab-model auto, sonnet, opus, or fable, optionally followed by "now".'};
-      if (choice === 'fable' && !cfg.fableAvailable) return {text:'Fable unavailable; run claude-lab-clp fable-check and start a new session.'};
-      if (when === 'now' && (isFable(state.route?.model) || choice === 'fable')) return {text:'Fable transitions require a new session to preserve reasoning and advisor settings.'};
+      if ((choice !== 'auto' && !modelEntry(choice)) || !['','now'].includes(when) || extra) return {text:modelMenu()};
+      if (isFable(choice) && !cfg.fableAvailable) return {text:'Fable unavailable. Run alnair fable-check and start a new session.'};
+      if (isFable(state.route?.model) !== isFable(choice)) return {text:`Fable transitions require a new session to preserve reasoning and advisor settings. Exit and run alnair --model ${choice}.`};
       cfg.modelOverride = choice;
       await $.fs.write(run + '/runtime.json',JSON.stringify(cfg,null,2));
       const {pinned, switched} = await change($, () => {
         if (when === 'now' && state.route) {
-          state.route = {...route('',choice,state.route.financial,Boolean(cfg.fableAvailable)),pinned:true};
+          state.route = {...route('',choice,state.route.financial,Boolean(cfg.fableAvailable),cfg.catalogAliases),pinned:true};
           return {switched:true};
         }
         return {pinned:state.route?.pinned ? state.route.model : null};

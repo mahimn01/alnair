@@ -238,6 +238,12 @@ class LauncherTest(unittest.TestCase):
         self.assertEqual(lab.upgrade_run(self.run)['compactionPolicy'],'300k')
         argv,_=lab.launch_command(self.run,resume=True,load_auth=False)
         self.assertIn('--resume',argv)
+        self.assertEqual(argv[argv.index('--model')+1],'claude-opus-5-5')
+        # A preview (load_auth=False) doesn't persist changes. Exercise the real resume path with auth stubbed.
+        with patch.object(lab,'auth_environment',return_value={}):
+            argv,_=lab.launch_command(self.run,resume=True)
+        self.assertEqual(argv[argv.index('--model')+1],'claude-opus-5-5')
+        self.assertIn('claude-opus-5-5',json.loads((self.run/'settings.json').read_text())['availableModels'])
         self.assertEqual(json.loads((self.run/'metrics.json').read_text())['route']['model'],'claude-opus-5-5')
 
     def test_context_window_is_capped_unless_the_shell_sets_one(self):
@@ -267,14 +273,14 @@ class LauncherTest(unittest.TestCase):
         with patch.object(lab,'SOURCE',fake), patch.object(lab,'fable_available',return_value=False):
             out=lab.settings(self.run)
         self.assertEqual(json.loads(fake.read_text()),original)
-        self.assertEqual(out['model'],'claude-sonnet-5-5')
+        self.assertEqual(out['model'],'claude-sonnet-5-6')
         self.assertEqual(out['advisorModel'],'opus')
-        self.assertEqual(out['modelSettings'],{'claude-sonnet-5-5':{'effortLevel':'medium'},'claude-opus-5-5':{'effortLevel':'high'}})
+        self.assertEqual(out['modelSettings'],{'claude-sonnet-5-6':{'effortLevel':'medium'},'claude-opus-5-6':{'effortLevel':'high'}})
         self.assertNotIn('effortLevel',out)
         self.assertNotIn('subagentPromptCacheTtl',out)
         self.assertEqual((out['bashOutputMaxChars'],out['crossSessionInbound']),(15000,'hold'))
         env=out['env']
-        for key,value in {'CLAUDE_CODE_SUBAGENT_MODEL':'claude-sonnet-5-5','CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL':'claude-sonnet-5-5',
+        for key,value in {'CLAUDE_CODE_SUBAGENT_MODEL':'claude-sonnet-5-6','CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL':'claude-sonnet-5-6',
                           'CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS':'4','CLAUDE_CODE_FORK_SUBAGENT':'0','CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH':'1',
                           'MAX_MCP_OUTPUT_TOKENS':'8000','CLAUDE_CODE_GOAL_CHECKIN_MINUTES':'0'}.items():
             self.assertEqual(env[key],value)

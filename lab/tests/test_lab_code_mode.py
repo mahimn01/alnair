@@ -150,7 +150,8 @@ class BlockersTest(unittest.TestCase):
 
     def test_only_the_supported_models_pass(self):
         ok = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2', 'claude-opus-5-5[1m]',
-              'claude-sonnet-5-5-20261101', 'opus', 'sonnet[1m]', 'haiku', 'fable']
+              'claude-sonnet-5-5-20261101', 'opus', 'sonnet[1m]', 'haiku', 'fable',
+              'claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-6[1m]', 'claude-sonnet-5-6-20261221']
         self.assertEqual(cm.blockers({}, [], ok, []), [])
         for model in ['claude-opus-4-7', 'claude-sonnet-5-50', 'claude-fable-5-1', 'claude-opus-6', 'opusplan', 'gpt-6.2-astra']:
             self.assertEqual(len(cm.blockers({}, [], [model], [])), 1, model)
@@ -241,7 +242,8 @@ class RunTest(unittest.TestCase):
     def test_the_routed_models_are_the_ones_auto_routing_can_pick(self):
         ids = {k: v['id'] for k, v in lab.model_catalog()['models'].items()}
         self.assertEqual(lab.run_models({'modelOverride': 'auto'}), [ids['sonnet'], ids['opus']])
-        self.assertEqual(lab.run_models({'modelOverride': 'auto', 'fableAvailable': True}), [ids['sonnet'], ids['opus'], ids['fable']])
+        self.assertEqual(lab.run_models({'modelOverride': 'auto', 'fableAvailable': True}), [ids['sonnet'], ids['opus']])
+        self.assertEqual(lab.run_models({'modelOverride': 'fable', 'fableAvailable': True}), [ids['fable']])
         self.assertEqual(lab.run_models({'modelOverride': 'opus'}), [ids['opus']])
 
     def test_a_new_session_is_on_by_default_and_an_opt_out_is_a_zero(self):

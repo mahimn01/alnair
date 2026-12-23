@@ -1,8 +1,8 @@
 # Claude Lab task workflow
 
 Use the harness-lab:work-task skill for substantive implementation, debugging, research, or mathematics.
-The lead runs on Sonnet 5.5 and keeps one model for the whole task, because switching models mid-session
-rebuilds the prompt cache. Escalate a hard question by spawning harness-lab:reasoner once with the evidence;
+Auto selects Sonnet 5.6 for routine tasks and Opus 5.6 for hard or long tasks. Keep the selected lead for
+the task to preserve the prompt cache. Escalate a hard question to harness-lab:reasoner once with the evidence.
 harness-lab:reviewer and harness-lab:reasoner run on Opus, other workers on Sonnet.
 Soft budget per task: at most 4 workers, one independent review plus at most one re-review after fixes,
 and stop to ask the user once the lab status shows more than 2M tokens on the task. The budget guides;

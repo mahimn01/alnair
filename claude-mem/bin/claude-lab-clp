@@ -10,7 +10,8 @@ this repo — lab.py is imported from its absolute path at runtime.
   alnair "task"      start with this prompt
   alnair demo        lab demo project + CLP fixture corpus in the run
   alnair doctor      offline readiness report
-  alnair --model gpt interactive Codex session on GPT (default gpt-6.2-astra, ChatGPT login)
+  alnair --list-models show model choices from local catalogs
+  alnair --model gpt interactive Codex session on GPT (default gpt-6.3-astra, ChatGPT login)
   alnair codex-setup add Alnair's MCP servers to ~/.codex/config.toml (backs it up first)
   alnair --model gemini  Gemini session through the Antigravity CLI (agy; default gemini-4-neon-high, Google login);
                      --model carbon|neon|... picks a family agy lists, --gemini-model ID any model agy lists
@@ -165,8 +166,8 @@ For any memory-dependent reply follow the clp-memory skill:
   → mcp__clp__session_append durable facts so compaction and --resume do not forget them.
 Never present a verify refusal as fact. mcp__clp__ask spends the API key — only when the user
 asks for the paper's L4 harness by name. bili is off; unlimited memory is the session ledger + vault, not a proxy.
-Models: /lab-model auto|sonnet|opus|fable switches Claude models. For OpenAI GPT through Codex, the user exits and runs
-`alnair --model gpt`; for Google Gemini through Antigravity, `alnair --model gemini` (or carbon / neon). Same memory and
+Models: /lab-model lists choices. /lab-model auto|sonnet|opus sets the Claude lead. To change runners, exit and run
+`alnair --model gpt` (or --model astra) for Codex, or `alnair --model gemini` (or carbon / neon) for Gemini. Same memory and
 research tools; the session ledger is shared.
 """
 
@@ -379,6 +380,7 @@ def finalize_run(lab, run: Path, store: Path | None, force_bili_off: bool = True
     if force_bili_off:
         cfg["biliRequested"] = False
     cfg["claudeMem"] = True
+    cfg["astraModel"] = load_codex().DEFAULT_GPT_MODEL
     cfg["clpRoot"] = str(CLP_ROOT)
     cfg["clpStore"] = str(store) if store else None
     if research is None:  # a resume keeps what the run was launched with
@@ -816,14 +818,38 @@ class PrintVersion(argparse.Action):
         parser.exit()
 
 
+def list_models(lab, cb, gem_names: set[str]) -> None:
+    """Describe local choices without starting any session or fetching a catalog."""
+    print("Claude Code   --model ALIAS or --model ID")
+    print("  auto         default · Sonnet for routine work, Opus for hard or long tasks")
+    for name, entry in lab.model_catalog()["models"].items():
+        note = " (unavailable · run alnair fable-check)" if name == "fable" and not lab.fable_available() else ""
+        print(f"  {name:<12} {entry['id']}{note}")
+    print("\nCodex         --model gpt or --model astra")
+    print(f"  gpt          {cb.default_model()} (configured default)")
+    print(f"  astra        {cb.DEFAULT_GPT_MODEL} (also selectable by ID)")
+    models = cb.listed_models()
+    if models is None:
+        print("  No local model list. Run codex debug models to check availability.")
+    else:
+        print("  --gpt-model ID       --effort LEVEL (from the Codex cache)")
+        for m in models:
+            if m["visible"]:
+                print(f"  {m['slug']:<20} {', '.join(m['efforts'])}")
+    print("\nAntigravity   --model gemini or " + ", ".join(sorted(gem_names - {"gemini"})))
+
+
 def main(argv: list[str] | None = None) -> int:
     catalog_lab = load_lab()
     raw = list(sys.argv[1:] if argv is None else argv)
-    claude_choices = catalog_lab.model_choices()
-    gem_names = gemini_names() - set(claude_choices) - {"gpt"}
+    cb = load_codex()
+    gpt_names = ("gpt", "astra", cb.DEFAULT_GPT_MODEL)
+    gem_names = gemini_names() - set(catalog_lab.model_choices()) - set(gpt_names)
     if not wants_gemini(raw[: raw.index("--")] if "--" in raw else raw, gem_names):
         catalog_lab.reject_headless_args(raw)
     catalog_lab.sync_models()
+    claude_choices = catalog_lab.model_choices()
+    gem_names -= set(claude_choices)
     p = argparse.ArgumentParser(prog="alnair", description="Alnair: an interactive terminal harness for Claude Code, Codex (GPT) and Antigravity (Gemini), with verified CLP memory.")
     p.add_argument("--version", action=PrintVersion, nargs=0, help="print the Alnair version and exit")
     p.add_argument("task", nargs="?", default="", help='"doctor", "demo", "codex-setup", "gemini-setup", "fable-check", "update", or a starting prompt')
@@ -835,14 +861,17 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--disable", action="store_true")
     p.add_argument("--auto", dest="auto_evidence", action="store_true")
     p.add_argument("--mode", choices=("balanced", "deep"), default="balanced")
-    p.add_argument("--model", choices=[*claude_choices, "gpt", "gemini", *sorted(gem_names - {"gemini"})], default="auto",
-                   help="Claude routing (auto) or a Claude model; gpt starts Codex instead; gemini (or a Gemini family "
-                        "agy lists, such as carbon or neon) starts Antigravity")
+    p.add_argument("--list-models", action="store_true", help="show aliases, model IDs and Codex efforts offline")
+    p.add_argument("--model", metavar="MODEL", choices=[*claude_choices, *gpt_names, *sorted(gem_names)], default="auto",
+                   help=f"Claude Code ({', '.join(catalog_lab.model_catalog()['models'])} or auto), "
+                        f"Codex (gpt or astra, {cb.DEFAULT_GPT_MODEL}), or Antigravity (gemini, carbon, neon). "
+                        "See --list-models for IDs")
     p.add_argument("--backend", choices=("claude", "codex", "gemini"), help="codex is --model gpt; gemini is --model gemini")
-    p.add_argument("--gpt-model", metavar="ID", help="Codex model id (default $ALNAIR_GPT_MODEL or gpt-6.2-astra)")
+    p.add_argument("--gpt-model", metavar="ID", help=f"Codex model ID (default $ALNAIR_GPT_MODEL or {cb.DEFAULT_GPT_MODEL})")
     p.add_argument("--gemini-model", metavar="ID", help="agy model id or family alias, e.g. gemini-4-carbon-high, carbon, "
                    "neon-xhigh (default $ALNAIR_GEMINI_MODEL or gemini-4-neon-high)")
-    p.add_argument("--effort", choices=("low", "medium", "high", "xhigh", "max", "ultra"), help="Codex or agy reasoning effort")
+    p.add_argument("--effort", choices=("low", "medium", "high", "xhigh", "max", "ultra", "persistent"),
+                   help="Codex or agy reasoning effort. Persistent requires a supported Codex model")
     p.add_argument("--remove", action="store_true", help="with codex-setup or gemini-setup: take Alnair's entries back out")
     p.add_argument("--full-tools", action="store_true")
     p.add_argument("--no-research", action="store_true", help="leave the research plugin out (controlled comparisons)")
@@ -869,6 +898,9 @@ def main(argv: list[str] | None = None) -> int:
     else:
         front, passthrough = raw, []
     opt = p.parse_args(front)
+    if opt.list_models:
+        list_models(catalog_lab, cb, gem_names)
+        return 0
     if any(x == '--remote-control' or x.startswith('--remote-control=') for x in passthrough):
         raise ValueError('Use the launcher --remote-control option before --.')
     if any(x == '--model' or x.startswith('--model=') for x in passthrough):
@@ -876,14 +908,20 @@ def main(argv: list[str] | None = None) -> int:
     opt.claude_args = passthrough
     opt.gemini_alias = opt.model if opt.model in gem_names else None
     gemini = opt.backend == "gemini" or bool(opt.gemini_alias) or bool(opt.gemini_model)
-    codex = opt.backend == "codex" or opt.model == "gpt" or bool(opt.gpt_model)
+    codex = opt.backend == "codex" or opt.model in gpt_names or bool(opt.gpt_model)
     if gemini and codex:
         raise ValueError("pick one backend: GPT through Codex (--model gpt) or Gemini through agy (--model gemini)")
-    if opt.backend == "claude" and (opt.model == "gpt" or opt.gpt_model):
+    if opt.backend == "claude" and codex:
         raise ValueError("--backend claude can't run a GPT model; drop --backend or use --model gpt")
+    if codex and opt.model not in ("auto", *gpt_names):
+        raise ValueError("Choose a Claude model or a Codex model, not both.")
+    if opt.model in ("astra", cb.DEFAULT_GPT_MODEL):
+        if opt.gpt_model and opt.gpt_model != cb.DEFAULT_GPT_MODEL:
+            raise ValueError("Use --model gpt with --gpt-model to choose another Codex model.")
+        opt.gpt_model = cb.DEFAULT_GPT_MODEL
     if opt.backend == "claude" and gemini:
         raise ValueError("--backend claude can't run a Gemini model; drop --backend or use --model gemini")
-    if opt.backend == "gemini" and opt.model not in {"auto", *gem_names}:
+    if gemini and opt.model not in {"auto", *gem_names}:
         raise ValueError("--backend gemini picks the model with --gemini-model, not a Claude --model")
     if not codex and not gemini and opt.effort:
         raise ValueError("--effort applies to the Codex and Gemini backends; for Claude use /lab-model or /effort in the session")
@@ -1008,9 +1046,13 @@ def main(argv: list[str] | None = None) -> int:
                 skip_next_prompt = False
                 continue
             shown.append(x)
+        route = json.loads((run / "metrics.json").read_text()).get("route") or {}
         print(
             json.dumps(
                 {
+                    "backend": "claude",
+                    "model": route.get("model"),
+                    "effort": route.get("effort"),
                     "run": str(run),
                     "project": cfg["project"],
                     "store": cfg.get("clpStore") or "default (~/.clp or $CLP_STORE)",

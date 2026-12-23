@@ -149,7 +149,7 @@ if (-not (Test-Path -LiteralPath $Config)) {
   $lines += '# RESEARCH_HOME=~/.clp/research'
   $lines += '# ALNAIR_TZ=America/Toronto'
   $lines += '# RESEARCH_MAILTO=  (your email; SEC full-text search asks for one)'
-  $lines += '# ALNAIR_GPT_MODEL=gpt-6.2-astra'
+  $lines += '# ALNAIR_GPT_MODEL=gpt-6.3-astra'
   $lines += "# ALNAIR_LAB_ROOT=$Repo\lab"
   $bytes = (New-Object System.Text.UTF8Encoding $false).GetBytes(($lines -join "`n") + "`n")
   # CreateNew fails rather than overwrite a file that appeared since the check above.

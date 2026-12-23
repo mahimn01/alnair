@@ -212,14 +212,19 @@ def test_disabling_research_strips_rules_and_env_from_an_enabled_layer(tmp_path)
     assert not any(r.startswith("mcp__research__") for r in off["permissions"]["allow"])
     assert off["env"]["CLAUDE_RESEARCH_DISABLE"] == "1" and "RESEARCH_HOME" not in off["env"] and "CLAUDE_RESEARCH_ROOT" not in off["env"]
 
-@pytest.mark.parametrize("model,expected",[("sonnet","claude-sonnet-5-5"),("opus","claude-opus-5-5")])
+@pytest.mark.parametrize("model,expected",[("sonnet","claude-sonnet-5-6"),("opus","claude-opus-5-6"),
+                                         ("claude-sonnet-5-6","claude-sonnet-5-6"),("claude-opus-5-6","claude-opus-5-6")])
 def test_interactive_requested_model_matches_argv_settings_and_route(project,capsys,model,expected):
     assert L.main(["--dry-run","hello","--project",str(project),"--model",model]) == 0
     shown=json.loads(capsys.readouterr().out); run=Path(shown['run'])
     try:
-        argv=shown['argv'];assert argv[argv.index('--model')+1] in (expected,model)
+        argv=shown['argv'];assert argv[argv.index('--model')+1] == model
+        assert shown["backend"] == "claude" and shown["model"] == expected
+        assert shown["effort"] == ("xhigh" if "opus" in model else "medium")
         assert argv.count('hello') == 1
-        assert json.loads((run/'settings.json').read_text())['model'] == expected
+        settings=json.loads((run/'settings.json').read_text())
+        assert settings['model'] == expected and settings['advisorModel'] == 'opus'
+        assert {'opus','sonnet','claude-sonnet-5-6','claude-opus-5-6'} <= set(settings['availableModels'])
         assert json.loads((run/'metrics.json').read_text())['route']['model'] == expected
     finally:shutil.rmtree(run,ignore_errors=True)
 

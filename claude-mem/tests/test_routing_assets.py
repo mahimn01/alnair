@@ -11,7 +11,7 @@ def test_labelled_route(row,gate):
     js='import {route} from '+json.dumps((L.LAB_ROOT/'plugin/hooks/register.js').as_uri())+';console.log(JSON.stringify(route(process.argv[1],"auto",false,process.argv[2]==="true")));'
     d=json.loads(subprocess.check_output(['node','--input-type=module','-e',js,row['prompt'],str(gate).lower()],text=True))
     assert (d.get('tier')=='extreme') == (row['label']=='extreme')
-    assert d['model'] == ('claude-fable-5-2' if gate and row['label']=='extreme' else 'claude-opus-5-5' if row['label'] in {'extreme','hard'} and 'IBKR' not in row['prompt'] else 'claude-sonnet-5-5')
+    assert d['model'] == ('claude-opus-5-6' if row['label'] in {'extreme','hard'} and 'IBKR' not in row['prompt'] else 'claude-sonnet-5-6')
 @pytest.mark.parametrize('task',['arborescence','circulation','steiner','extensions'])
 def test_oracle_rejects_wrong_solution(tmp_path,task):
     wrong=tmp_path/'solution.py';wrong.write_text('def solve(*args):return -999999999\n')
@@ -25,5 +25,5 @@ def test_bench_scripts_compile(tmp_path,script):
 
 def test_lab_model_gpt_points_to_the_codex_backend():
     js = (L.LAB_ROOT / "plugin/hooks/register.js").read_text()
-    assert "if (['gpt','codex'].includes(choice)) return {text:GPT_SWITCH};" in js
-    assert "alnair --model gpt" in js.split("const GPT_SWITCH", 1)[1].split("\n", 1)[0]
+    message = js.split("const GPT_SWITCH", 1)[1].split("\n", 1)[0]
+    assert "alnair --model gpt" in message and "alnair --model astra" in message

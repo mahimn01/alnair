@@ -75,11 +75,11 @@ which writes or updates **one** note under:
 
 ## Interactive model routing
 
-`alnair fable-check` verifies recent local interactive Fable evidence without making a model call. `alnair --model fable` starts a Fable session. Hard/uncertain tasks use Opus xhigh; extremely difficult tasks use Fable. Headless `-p` / `--print` is disabled for every model, with no API-key fallback. See [routing](routing/README.md).
+`alnair fable-check` verifies recent local interactive Fable evidence without making a model call. `alnair --model fable` starts a Fable session. Auto routes hard or long tasks to Opus 5.6 at xhigh. Headless `-p` / `--print` is disabled for every model, with no API-key fallback. See [routing](routing/README.md).
 
 ## Codex backend (GPT models)
 
-`alnair --model gpt` starts an interactive Codex session instead of Claude Code. `bin/codex_backend.py` builds the command: the model (default `gpt-6.2-astra`, checked against Codex's own model list), the project folder, a developer note, the `alnair_clp` and `alnair_research` MCP servers, `forced_login_method="chatgpt"` and session-note hooks, all as `-c` overrides for that session. `alnair codex-setup` adds the two MCP servers to `~/.codex/config.toml` between marker comments, after a backup. `codex exec` and other headless commands are refused. See the top-level README for the details and gaps.
+`alnair --model gpt` starts an interactive Codex session instead of Claude Code. `bin/codex_backend.py` builds the command: the model (default `gpt-6.3-astra`, checked against Codex's own model list), the project folder, a developer note, the `alnair_clp` and `alnair_research` MCP servers, `forced_login_method="chatgpt"` and session-note hooks, all as `-c` overrides for that session. `alnair codex-setup` adds the two MCP servers to `~/.codex/config.toml` between marker comments, after a backup. `codex exec` and other headless commands are refused. See the top-level README for the details and gaps.
 
 ## Research/reviewer friction fixes (2026-11-11)
 

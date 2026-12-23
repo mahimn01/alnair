@@ -49,9 +49,8 @@ PROJECT_IGNORED = {'CLAUDE_CODE_ENABLE_TELEMETRY', 'ENABLE_BETA_TRACING_DETAILED
 LOGIN_OVERRIDES = ('ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN')
 CUSTOM_HEADERS = 'ANTHROPIC_CUSTOM_HEADERS'
 OFFICIAL_API = re.compile(r'^https://api\.anthropic\.com/?$')
-# The models Code Mode runs on: Opus 5.5, Sonnet 5.5, Haiku 5.5 and Fable 5.2. Full ids may carry a date or a
-# [1m] suffix. The bare aliases are accepted too: today each one resolves to one of these models.
-MODEL = re.compile(r'^(?:claude-(?:(?:opus|sonnet|haiku)-5-5|fable-5-2)(?![0-9])|(?:opus|sonnet|haiku|fable)(?:\[1m\])?$)')
+# Keep the older releases for resumed sessions. Full ids can carry a date and a [1m] suffix.
+MODEL = re.compile(r'^(?:claude-(?:(?:opus|sonnet)-5-[56]|haiku-5-5|fable-5-2)(?:-\d{8})?|opus|sonnet|haiku|fable)(?:\[1m\])?$')
 REPL_NAMES = {'REPL', 'Eval'}
 ON_WORDS = {'1', 'true', 'yes', 'on'}
 OFF_WORDS = {'0', 'false', 'no', 'off'}
@@ -259,7 +258,7 @@ def blockers(env: Mapping[str, str], layers: list[dict], models: list[str], args
         reasons.append('the settings deny the REPL tool')
     unsupported = sorted({str(m) for m in models if not MODEL.match(str(m))})
     if unsupported:
-        reasons.append(f"the model {', '.join(unsupported)} is not Opus 5.5, Sonnet 5.5, Haiku 5.5 or Fable 5.2")
+        reasons.append(f"the model {', '.join(unsupported)} is not Opus 5.5/5.6, Sonnet 5.5/5.6, Haiku 5.5 or Fable 5.2")
     if remote_control:
         reasons.append('Remote Control is on (Code Mode runs only in a local terminal)')
     for i, arg in enumerate(args):

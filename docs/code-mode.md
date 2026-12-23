@@ -30,7 +30,7 @@ Where Code Mode can't run, the session still starts, without Code Mode, and one 
   - an `ANTHROPIC_CUSTOM_HEADERS` with an `Authorization` or `X-Api-Key` header;
   - Bedrock, Vertex, Foundry or another cloud provider.
 - bili (`claude-lab`), when its proxy routes the session through `ANTHROPIC_BASE_URL`. If the proxy is down, the session runs direct, with Code Mode
-- a model other than Opus 5.5, Sonnet 5.5, Haiku 5.5 or Fable 5.2. For `auto`, every model the router can pick is checked
+- a model outside the supported set of Opus and Sonnet 5.5 or 5.6, Haiku 5.5 and Fable 5.2. For `auto`, every model the router can pick is checked
 - `--remote-control`, or flags after `--` that remove the `REPL` tool (`--tools`, `--disallowedTools`, `--restricted`)
 - settings that deny `REPL`, or a project settings file that sets `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` to `0`
 

@@ -21,7 +21,7 @@ class InteractiveOnlyTests(unittest.TestCase):
     lab.prepare(self.base,'balanced',model,headless=True)
  def test_hard_and_uncertain_route_opus(self):
   for prompt in ['Find the race condition','An uncertain ambiguous architecture question']:
-   d=lab.choose_route(prompt,'auto',True);self.assertEqual(d['model'],'claude-opus-5-5');self.assertEqual(d['effort'],'xhigh')
+   d=lab.choose_route(prompt,'auto',True);self.assertEqual(d['model'],'claude-opus-5-6');self.assertEqual(d['effort'],'xhigh')
  def test_catalog_model_menu_includes_fable(self):
   lab.set_fable_available(True,'test',mode='interactive')
   layer=lab.settings(self.base)

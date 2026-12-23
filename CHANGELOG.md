@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Updated Claude routing to Sonnet 5.6 and Opus 5.6, including Code Mode. Long tasks use Opus at xhigh. Fable remains available by explicit launch.
+- Updated the Codex default to GPT-6.3 Astra. Added `--model astra`, optional `--effort persistent` when listed, exact catalog IDs, `--list-models` and an in-session menu with `/lab-model`.
+
 Added:
 
 - Gemini models through the Google Antigravity CLI (`agy`): `alnair --model gemini` (Neon High, or Carbon High when the first prompt looks hard), `--model carbon` / `--model neon` or `--gemini-model <id>` for any model `agy models` lists, `--effort`, `--resume`, and `--print` for one headless turn (Gemini only). Sessions get the CLP memory and research tools through an Alnair custom agent (`~/.gemini/config/agents/alnair.md`, written at launch, `alnair gemini-setup [--remove]`), run with AI credits off and without `GEMINI_API_KEY`/`GOOGLE_API_KEY`/`AGY_ADC_AUTH`, and share the session ledger with Claude and Codex. The model list is learned from `agy models` into `~/.clp/gemini-model-catalog.json`, so new Gemini models need no code change. `alnair doctor` reports agy; `alnair update` refreshes the list; `/lab-model gemini` explains the switch. Gemini sessions also get vault session notes (written by the launcher from agy's transcript after agy exits, which now runs as a child on every OS), launch-time routing between Neon and Carbon with the Claude router's word lists, Alnair's status line through agy's `statusLine` setting, Code Mode recorded as unavailable rather than claimed, and an `agy usage --json` check that stops with sign-in advice when agy is signed out or ineligible, or when a Gemini limit is used up (`ALNAIR_GEMINI_PREFLIGHT=0` skips it). Design and gaps: [docs/gemini.md](docs/gemini.md)

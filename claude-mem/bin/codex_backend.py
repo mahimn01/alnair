@@ -1,7 +1,7 @@
 """Alnair's Codex backend: interactive OpenAI GPT sessions through the Codex CLI, on the user's ChatGPT login.
 
 What it does:
-  - picks the GPT model (default gpt-6.2-astra, or ALNAIR_GPT_MODEL / --gpt-model) and checks it against the
+  - picks the GPT model (default gpt-6.3-astra, or ALNAIR_GPT_MODEL / --gpt-model) and checks it against the
     model list Codex itself keeps in $CODEX_HOME/models_cache.json
   - builds the interactive `codex` command: model, project folder, Alnair's developer note, the CLP memory and
     research MCP servers, and session-note hooks, all as `-c` overrides for this session only
@@ -22,7 +22,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-DEFAULT_GPT_MODEL = "gpt-6.2-astra"
+DEFAULT_GPT_MODEL = "gpt-6.3-astra"
 BEGIN = "# >>> alnair (managed by alnair codex-setup; edits inside this block are replaced) >>>"
 END = "# <<< alnair <<<"
 SERVER_NAMES = ("alnair_clp", "alnair_research")
@@ -108,16 +108,23 @@ def listed_models(home: Path | None = None) -> list[dict] | None:
     for m in models:
         if isinstance(m, dict) and isinstance(m.get("slug"), str):
             out.append({"slug": m["slug"], "name": m.get("display_name") or m["slug"], "visible": m.get("visibility") == "list",
-                        "efforts": [lvl.get("effort") for lvl in m.get("supported_reasoning_levels") or [] if isinstance(lvl, dict)]})
+                        "efforts": [lvl["effort"] for lvl in m.get("supported_reasoning_levels") or []
+                                    if isinstance(lvl, dict) and isinstance(lvl.get("effort"), str)]})
     return out
+
+
+def default_model() -> str:
+    return os.environ.get("ALNAIR_GPT_MODEL") or DEFAULT_GPT_MODEL
 
 
 def resolve_model(requested: str | None, effort: str | None = None, home: Path | None = None) -> tuple[str, str | None, str]:
     """(model, effort, how it was checked). Raises ValueError for a model or effort Codex doesn't list."""
-    model = requested or os.environ.get("ALNAIR_GPT_MODEL") or DEFAULT_GPT_MODEL
+    model = requested or default_model()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,99}", model):
         raise ValueError(f"not a model id: {model!r}")
     models = listed_models(home)
+    if effort == "persistent" and not any(m["slug"] == model and effort in m["efforts"] for m in models or []):
+        raise ValueError(f"Codex must list persistent effort for {model}. Check `codex debug models` or choose another effort.")
     if models is None:
         return model, effort, "not checked: Codex has no model list yet (open codex once, or run `codex debug models`)"
     by_slug = {m["slug"]: m for m in models}
@@ -365,7 +372,7 @@ def status(repo: Path, python: str) -> dict:
     text = path.read_text(encoding="utf-8") if path.exists() else ""
     report["config"] = "current" if config_block(repo, python) in text else ("outdated" if BEGIN in text else "missing (run ./install.sh or alnair codex-setup)")
     models = listed_models()
-    report["defaultModel"] = os.environ.get("ALNAIR_GPT_MODEL") or DEFAULT_GPT_MODEL
+    report["defaultModel"] = default_model()
     report["models"] = [m["slug"] for m in models if m["visible"]] if models is not None else "no model list yet"
     report["auth"] = "ChatGPT login (auth.json present)" if (codex_home() / "auth.json").exists() else "not logged in: run `codex login`"
     return report

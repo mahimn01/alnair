@@ -86,11 +86,33 @@ class RuntimeCatalogTests(unittest.TestCase):
   self.assertEqual(json.loads(self.runtime.read_text())['models']['fable']['id'],'claude-fable-5-3')
   self.assertFalse(self.m.record_served_model('fable','claude-fable-5-2',150))
  def test_a_newer_shipped_entry_beats_an_older_learned_one(self):
-  self.assertTrue(self.m.record_served_model('opus','claude-opus-5-4',150))
+  self.assertTrue(self.m.record_served_model('opus','claude-opus-5-6',150))
   data=json.loads(self.shipped.read_text().strip().removeprefix('export default ').removesuffix(';'))
   data['models']['opus'].update(id='claude-opus-6-0',lastObservedAt=300)
   self.shipped.write_text('export default '+json.dumps(data)+';\n');self.before=self.shipped.read_bytes()
   self.assertEqual(self.m.read_catalog()['models']['opus']['id'],'claude-opus-6-0')
+ def test_catalog_upgrade_refreshes_local_ids_even_when_cli_did_not_change(self):
+  state=Path(self.dir.name)/'sync.json';claude=self.fake_claude('2.1.356','future')
+  self.m.sync_catalog(claude,state_path=state)
+  self.assertTrue(self.m.sync_catalog(claude,state_path=state)['cached'])
+  data=self.m.read_catalog(self.shipped)
+  data['revision']+=1
+  for name in ('opus','sonnet'):
+   data['models'][name].update(id='claude-'+name+'-5-6',lastObservedAt=300)
+  self.m.atomic(self.shipped,data);self.before=self.shipped.read_bytes()
+  self.assertFalse(self.m.sync_catalog(claude,state_path=state)['cached'])
+  saved=self.m.read_catalog(self.runtime)['models']
+  self.assertEqual(saved['opus']['id'],'claude-opus-5-6')
+  self.assertEqual(saved['sonnet']['id'],'claude-sonnet-5-6')
+  self.assertIn('future',saved)
+  self.assertTrue(self.m.sync_catalog(claude,state_path=state)['cached'])
+  # Fast mode can still serve 5.5. Neither live evidence nor a rewritten cache should hide 5.6.
+  self.assertFalse(self.m.record_served_model('opus','claude-opus-5-5',400))
+  saved['sonnet'].update(id='claude-sonnet-5-5',lastObservedAt=400)
+  self.m.atomic(self.runtime,{'schema':1,'models':saved})
+  self.assertEqual(self.m.read_catalog()['models']['sonnet']['id'],'claude-sonnet-5-6')
+  self.assertTrue(self.m.record_served_model('sonnet','claude-sonnet-5-10',500))
+  self.assertEqual(self.m.read_catalog()['models']['sonnet']['id'],'claude-sonnet-5-10')
  def test_an_old_checkout_catalog_copied_as_the_runtime_file_is_read(self):
   # get.sh and get.ps1 move a catalog an older Alnair wrote into the checkout to the runtime path as it is.
   self.runtime.parent.mkdir(parents=True)
@@ -98,6 +120,17 @@ class RuntimeCatalogTests(unittest.TestCase):
   self.runtime.write_text(text)
   merged=self.m.read_catalog();self.assertEqual(merged['revision'],68);self.assertEqual(merged['models']['sonnet']['lastObservedAt'],900)
 class LaunchHandoffTests(unittest.TestCase):
+ def test_cli_routes_with_the_same_learned_ids_as_the_plugin(self):
+  sp=importlib.util.spec_from_file_location('lab_merged',ROOT/'bin/lab.py');lab=importlib.util.module_from_spec(sp);sp.loader.exec_module(lab)
+  catalog=lab.model_catalog()
+  catalog['models']['opus']['id']='claude-opus-9-9'
+  catalog['models']['future']={'id':'claude-future-1','alias':'future','effort':'high'}
+  lab.model_catalog=lambda:catalog
+  self.assertEqual(lab.choose_route('Fix a race condition','auto',False)['model'],'claude-opus-9-9')
+  self.assertEqual(lab.choose_route('hello','future',False)['modelAlias'],'future')
+  self.assertNotIn('modelAlias',lab.choose_route('hello','claude-opus-9-9',False))
+  self.assertIn('claude-future-1',lab.model_choices())
+  self.assertNotIn('claude-future-0',lab.model_choices())
  def test_a_launch_hands_the_merged_catalog_to_the_plugin_in_runtime_json(self):
   sp=importlib.util.spec_from_file_location('lab_handoff',ROOT/'bin/lab.py');lab=importlib.util.module_from_spec(sp);sp.loader.exec_module(lab)
   with tempfile.TemporaryDirectory() as d:

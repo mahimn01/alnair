@@ -23,11 +23,11 @@ Alnair is the harness I use every day to deal with those three. It is still Clau
 
 ## What you get
 
-- **Model routing for Claude.** Each task goes to Sonnet, Opus or Fable based on what you asked. You can override it per launch (`--model opus`) or per task (`/lab-model`).
+- **Model routing for Claude.** Alnair picks Sonnet 5.6 for routine work and Opus 5.6 for harder tasks. You can override it per launch (`--model opus`) or per task (`/lab-model`).
 - **Session memory that survives compaction.** Durable facts go into a ledger under `~/.clp/sessions/<id>/`, each with a file address and a SHA-256. A read whose hash no longer matches is refused, so stale memory can't come back as fact.
 - **A verify gate for your notes.** CLP (Context Ledger Protocol) indexes a copy of your notes folder. The model looks things up, reads the exact lines, and runs `verify` before presenting a claim. A claim whose quote isn't in the cited lines is refused. You can [try the gate yourself](#try-the-verify-gate-without-a-session) in half a minute.
 - **Research tools that need no API keys.** Papers (arXiv, OpenAlex, Crossref, Semantic Scholar), SEC filings, patents, court records, Wayback snapshots and market data. A research report only passes when every quote matches the saved source word for word.
-- **Claude, GPT and Gemini in one harness.** `alnair --model gpt` runs the Codex CLI on your ChatGPT login, and `alnair --model gemini` (or `carbon`, `neon`) runs Google's Antigravity CLI on your Google login, with the same memory and research tools. All of them write to the same session ledger.
+- **Claude, GPT and Gemini in one harness.** `alnair --model gpt` runs the Codex CLI on your ChatGPT login with GPT-6.3 Astra by default, and `alnair --model gemini` (or `carbon`, `neon`) runs Google's Antigravity CLI on your Google login, with the same memory and research tools. All of them write to the same session ledger.
 - **Session notes.** When a session stops, ends or compacts, a hook writes one Markdown note for it into your notes folder (Obsidian works). It only ever edits the notes it created.
 - **Interactive only, on your subscription.** `-p`/`--print`, `codex exec` and the other headless modes are refused for Claude and Codex, and there's no API-key fallback, so a session can't quietly start billing an API account. Gemini also allows `--print`, because the Google plan permits it; those sessions keep AI credits off and drop API keys too.
 
@@ -116,7 +116,9 @@ Inside a session the model runs these same steps before it tells you what your n
 ```sh
 alnair                        # Claude session in the current folder
 alnair "fix the flaky test"   # start with a prompt
-alnair --model opus "..."     # pick the model yourself: auto (default), sonnet, opus, fable or gpt
+alnair --list-models          # see the local model IDs and effort choices
+alnair --model opus "..."     # Claude Opus 5.6
+alnair --model astra "..."    # GPT-6.3 Astra in Codex
 alnair --resume latest        # pick up the last run with the same memory tools
 alnair --dry-run "..."        # print the exact command and settings, start nothing
 alnair doctor                 # offline readiness report for Claude, Codex and agy
@@ -170,18 +172,18 @@ With `--model auto`, the default, the router reads your prompt:
 
 | Prompt looks like | Model | Effort |
 |---|---|---|
-| long-horizon or extremely hard work: open research problems, formal verification, many repositories | Fable if available, otherwise Opus | xhigh |
-| architecture, security, proofs, root causes, race conditions, anything ambiguous | Opus | xhigh |
-| brokerage or options-trading work | Sonnet, plus a required Opus review | high |
-| everything else | Sonnet | medium |
+| long-horizon or extremely hard work: open research problems, formal verification, many repositories | Opus 5.6 | xhigh |
+| architecture, security, proofs, root causes, race conditions, anything ambiguous | Opus 5.6 | xhigh |
+| brokerage or options-trading work | Sonnet 5.6, plus a required Opus review | high |
+| everything else | Sonnet 5.6 | medium |
 
-Auto never picks GPT or Gemini. Inside a session, `/lab-model auto|sonnet|opus|fable` sets the model for the next task. [docs/models.md](docs/models.md) has the rest: the Fable check, how new model aliases are picked up, and what subagents get.
+Auto stays in Claude Code. Type `/lab-model` to see the choices, then use `/lab-model opus` for the next task or `/lab-model opus now` to switch immediately. Start Fable separately with `alnair --model fable` when available. See [model selection](docs/models.md) for exact IDs, benchmarks and routing rules.
 
 ## Compared with plain Claude Code
 
 | | Plain Claude Code | With Alnair |
 |---|---|---|
-| Model for each task | The one the session started with, until you switch with `/model` | Sonnet, Opus or Fable, picked from the prompt. You can override it |
+| Model for each task | The one the session started with, until you switch with `/model` | Sonnet or Opus, picked from the prompt. You can override it |
 | After compaction | The session continues from a summary | The summary, plus a ledger of saved facts the model can look up, each checked by hash |
 | Answers about your notes | Not checked | `verify` refuses a claim whose quote isn't in the cited lines |
 | Research | Web search and page fetches | Keyless source tools that save what they fetch, and a report gate that checks every quote |

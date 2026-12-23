@@ -17,15 +17,24 @@ def _parse(path):
     data=json.loads(text)
     if data.get('schema')!=1 or not isinstance(data.get('models'),dict):raise ValueError('Invalid model catalog')
     return data
+def _older_release(alias, candidate, current):
+    """A temporary provider fallback belongs to that session, not the next launch's picker."""
+    if alias not in ('opus', 'sonnet'):
+        return False
+    pattern = rf'claude-{alias}-(\d+)-(\d+)(?:-\d{{8}})?(?:\[1m\])?'
+    old = re.fullmatch(pattern, candidate)
+    new = re.fullmatch(pattern, current)
+    return bool(old and new and tuple(map(int, old.groups())) < tuple(map(int, new.groups())))
+
 def merge(default,runtime):
-    """Default plus what was learned: an alias's runtime entry wins when it was observed at least as recently,
-    aliases only the runtime knows are added, and the runtime's CLI version is kept."""
+    """Keep learned aliases and recent observations without downgrading the shipped Claude releases."""
     data=json.loads(json.dumps(default))
     if not runtime:return data
     for alias,entry in runtime['models'].items():
-        if not isinstance(entry,dict) or not entry.get('id'):continue
+        if not isinstance(entry,dict) or not isinstance(entry.get('id'),str) or not entry['id']:continue
         shipped=data['models'].get(alias)
         if shipped is None:data['models'][alias]=entry
+        elif _older_release(alias,entry['id'],shipped['id']):continue
         elif entry.get('lastObservedAt',0)>=shipped.get('lastObservedAt',0):data['models'][alias]={**shipped,**entry}
     for key in ('claudeVersion','catalogVersion','discovery'):
         if key in runtime:data[key]=runtime[key]
@@ -47,6 +56,7 @@ def atomic(path,data):
 def _cached_catalog_matches(source,state):
     try:data=read_catalog(source)
     except (OSError,ValueError):return False
+    if source is None and state.get('shippedRevision')!=_parse(CATALOG).get('revision'):return False
     return data.get('claudeVersion')==state.get('claudeVersion') and set(state.get('advertisedAliases',[]))<=set(data['models'])
 def sync_catalog(claude=CLAUDE,catalog_path=None,state_path=SYNC,force=False):
     claude=Path(claude);source=catalog_path;catalog_path=Path(catalog_path) if catalog_path is not None else runtime_path();state_path=Path(state_path);now=time.time()
@@ -69,11 +79,16 @@ def sync_catalog(claude=CLAUDE,catalog_path=None,state_path=SYNC,force=False):
         data=read_catalog(source)
         for alias in aliases:
             data['models'].setdefault(alias,{'id':alias,'alias':alias,'effort':'medium','advisor':alias,'rates':None,'discoveredOnly':True})
+        # A new Alnair release can refresh the merged ids without a change to Claude Code or its aliases.
         changed=data.get('claudeVersion')!=version.group() or set(data['models'])!=set(read_catalog(source)['models'])
+        if source is None:
+            shipped_revision=_parse(CATALOG).get('revision')
+            changed=changed or old.get('shippedRevision')!=shipped_revision
         data.update({'claudeVersion':version.group(),'catalogVersion':'cli-'+version.group(),'discovery':'Public --help advertised aliases only; not an exhaustive model/entitlement list. Stable aliases follow installed Claude Code defaults.'})
         if changed:
             data['revision']=data.get('revision',0)+1;atomic(catalog_path,data)
         state={'identity':identity,'claudePath':str(claude),'resolvedBinary':str(resolved),'claudeVersion':version.group(),'catalogVersion':data['catalogVersion'],'inSync':True,'advertisedAliases':sorted(aliases),'checkedAtEpoch':now,'cached':False,'discoveryComplete':False,'note':'No model requests, credentials, network calls or installation changes; unknown prices remain unknown.'}
+        if source is None:state['shippedRevision']=shipped_revision
     except (OSError,ValueError,subprocess.SubprocessError) as e:
         state={**old,'inSync':False,'checkedAtEpoch':now,'cached':False,'error':type(e).__name__+': '+str(e)}
     try:atomic(state_path,state)
@@ -86,6 +101,7 @@ def record_served_model(alias,model,observed_at,catalog_path=None):
     if catalog_path is None:catalog_path=runtime_path()
     entry=data['models'].get(alias)
     if not entry or observed_at<=entry.get('lastObservedAt',0):return False
+    if _older_release(alias,model,entry['id']):return False
     if entry['id']!=model:entry['id']=model;entry['rates']=None
     entry['lastObservedAt']=observed_at
     data['revision']=data.get('revision',0)+1

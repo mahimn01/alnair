@@ -36,12 +36,12 @@ def overrides(argv):
     return [argv[i + 1] for i, a in enumerate(argv) if a == "-c"]
 
 
-def test_gpt_defaults_to_gpt_6_2_astra_from_codex_model_list(capsys, tmp_path):
+def test_gpt_defaults_to_gpt_6_3_astra_from_codex_model_list(capsys, tmp_path):
     out = dry(capsys, "--model", "gpt", "--project", str(tmp_path), "fix the failing test")
     argv = out["argv"]
-    assert out["backend"] == "codex" and out["model"] == "gpt-6.2-astra" and out["modelCheck"] == "listed by Codex"
+    assert out["backend"] == "codex" and out["model"] == "gpt-6.3-astra" and out["modelCheck"] == "listed by Codex"
     assert Path(argv[0]).stem.lower() == "codex"  # codex.cmd or codex.exe on Windows
-    assert argv[argv.index("-m") + 1] == "gpt-6.2-astra"
+    assert argv[argv.index("-m") + 1] == "gpt-6.3-astra"
     assert argv[argv.index("-C") + 1] == str(tmp_path.resolve())
     assert argv[-1] == "fix the failing test"
     assert "exec" not in argv and "e" not in argv
@@ -59,6 +59,43 @@ def test_env_default_model(capsys, tmp_path, monkeypatch):
     assert dry(capsys, "--model", "gpt", "--project", str(tmp_path))["model"] == "gpt-6-luna"
 
 
+@pytest.mark.parametrize("name", ["astra", "gpt-6.3-astra"])
+def test_astra_selectors_are_explicit_and_accept_persistent(capsys, monkeypatch, name):
+    monkeypatch.setenv("ALNAIR_GPT_MODEL", "gpt-6.2-astra")
+    out = dry(capsys, "--model", name, "--effort", "persistent")
+    assert out["backend"] == "codex" and out["model"] == "gpt-6.3-astra"
+    assert 'model_reasoning_effort="persistent"' in overrides(out["argv"])
+    assert 'forced_login_method="chatgpt"' in overrides(out["argv"])
+    with pytest.raises(ValueError, match="persistent"):
+        L.main(["--model", "gpt", "--effort", "persistent", "--dry-run"])
+
+
+def test_persistent_needs_positive_evidence(tmp_path):
+    with pytest.raises(ValueError, match="persistent"):
+        CB.resolve_model(None, "persistent", tmp_path)
+
+
+@pytest.mark.parametrize("args", [
+    ["--model", "astra", "--backend", "claude"],
+    ["--model", "astra", "--backend", "gemini"],
+    ["--model", "astra", "--gpt-model", "gpt-6.2-astra"],
+    ["--model", "claude-sonnet-5-6", "--backend", "codex"],
+    ["--model", "astra", "--print"],
+])
+def test_conflicting_pickers_cannot_silently_change_runners(args):
+    with pytest.raises(ValueError):
+        L.main([*args, "--dry-run"])
+
+
+def test_offline_model_list_shows_versions_and_visible_efforts(capsys, monkeypatch):
+    monkeypatch.setenv("ALNAIR_GPT_MODEL", "gpt-6-luna")
+    assert L.main(["--list-models"]) == 0
+    menu = capsys.readouterr().out
+    for name in ("claude-opus-5-6", "claude-sonnet-5-6", "gpt-6.3-astra", "persistent", "gpt-6-luna (configured default)"):
+        assert name in menu
+    assert "codex-auto-review" not in menu
+
+
 def test_models_codex_does_not_list_are_refused(tmp_path):
     with pytest.raises(ValueError, match="doesn't list 'gpt-9'"):
         L.main(["--model", "gpt", "--gpt-model", "gpt-9", "--project", str(tmp_path), "--dry-run"])
@@ -69,7 +106,7 @@ def test_models_codex_does_not_list_are_refused(tmp_path):
 def test_without_a_codex_model_list_the_model_is_passed_unchecked(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "empty"))
     out = dry(capsys, "--model", "gpt", "--project", str(tmp_path))
-    assert out["model"] == "gpt-6.2-astra" and out["modelCheck"].startswith("not checked")
+    assert out["model"] == "gpt-6.3-astra" and out["modelCheck"].startswith("not checked")
 
 
 def test_every_override_is_valid_toml(capsys, tmp_path):
@@ -78,12 +115,12 @@ def test_every_override_is_valid_toml(capsys, tmp_path):
         if key == "developer_instructions":
             continue  # shown as a placeholder in the dry run; checked below
         tomllib.loads(f"x = {val}")
-    for value in overrides(CB.session_overrides(REPO, "/usr/bin/python3", "gpt-6.2-astra", "high")):
+    for value in overrides(CB.session_overrides(REPO, "/usr/bin/python3", "gpt-6.3-astra", "high")):
         tomllib.loads(f"x = {value.split('=', 1)[1]}")
 
 
 def test_session_carries_memory_research_and_note_hooks(tmp_path):
-    ov = overrides(CB.session_overrides(REPO, "/py", "gpt-6.2-astra", None, home=tmp_path))
+    ov = overrides(CB.session_overrides(REPO, "/py", "gpt-6.3-astra", None, home=tmp_path))
     assert any(o.startswith("mcp_servers.alnair_clp.args=") and "clp_mcp.py" in o for o in ov)
     assert any(o.startswith("mcp_servers.alnair_research.args=") and "research_mcp.py" in o for o in ov)
     env_vars = next(o for o in ov if o.startswith("mcp_servers.alnair_clp.env_vars="))
@@ -240,7 +277,7 @@ def test_codex_setup_command(capsys, tmp_path, monkeypatch):
 def test_status_never_starts_codex(tmp_path):
     report = CB.status(REPO, "/py")
     assert report["version"] == "codex-cli 0.169.0"
-    assert "gpt-6.2-astra" in report["models"] and "codex-auto-review" not in report["models"]
+    assert "gpt-6.3-astra" in report["models"] and "codex-auto-review" not in report["models"]
     assert report["config"].startswith("missing")
 
 
@@ -250,11 +287,11 @@ def test_claude_guide_says_how_to_reach_gpt():
 
 def test_a_model_list_from_an_older_codex_does_not_block_a_newer_model(tmp_path, monkeypatch, capsys):
     from conftest import CODEX_MODELS
-    old = dict(CODEX_MODELS, client_version="0.153.2", models=[m for m in CODEX_MODELS["models"] if m["slug"] != "gpt-6.2-astra"])
+    old = dict(CODEX_MODELS, client_version="0.153.2", models=[m for m in CODEX_MODELS["models"] if m["slug"] != "gpt-6.3-astra"])
     (tmp_path / "models_cache.json").write_text(json.dumps(old))
     monkeypatch.setenv("CODEX_HOME", str(tmp_path))
     out = dry(capsys, "--model", "gpt", "--project", str(tmp_path))
-    assert out["model"] == "gpt-6.2-astra" and "older Codex (0.153.2)" in out["modelCheck"]
+    assert out["model"] == "gpt-6.3-astra" and "older Codex (0.153.2)" in out["modelCheck"]
 
 
 def test_toml_str_writes_a_character_outside_the_bmp_as_valid_toml():

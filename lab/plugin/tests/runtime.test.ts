@@ -29,7 +29,7 @@ function fixture(on, overrides = {}, config = {}, env = {}) {
   on('turn.start',($,e) => ({turnId:e.turnId}));
   on('prompt.submit',($,e) => ({text:e.text,context:e.context}));
   on('agent.list',() => ({value:f.liveAgents || []}));
-  on('agent.spawn',($,e) => {f.spawns++;f.spawnModels.push(e.model);f.spawnPrompts.push(e.prompt);return {model:e.model || 'claude-sonnet-5-5',agentId:'worker-'+f.spawns};});
+  on('agent.spawn',($,e) => {f.spawns++;f.spawnModels.push(e.model);f.spawnPrompts.push(e.prompt);return {model:e.model || 'claude-sonnet-5-6',agentId:'worker-'+f.spawns};});
   on('process.run',($,e) => {
     const cfg=JSON.parse(f.files.get('/lab/run/runtime.json'));
     f.processArgv.push(e.argv);
@@ -56,13 +56,13 @@ function fixture(on, overrides = {}, config = {}, env = {}) {
 
 async function start($) {return $.session.start({cwd:'/project',surface:'terminal',isInteractive:true});}
 async function prompt($,text) {return $.prompt.submit({text,origin:{kind:'human'},wait:false});}
-async function step($,agentId = undefined,index = 0,model = 'claude-sonnet-5-5') {
+async function step($,agentId = undefined,index = 0,model = 'claude-sonnet-5-6') {
   const stream = $.turn.step({turnId:'turn-1',index,model,messageCount:1,...(agentId ? {agentId}: {})});
   let item = await stream.next();
   while (!item.done) item = await stream.next();
   return item.value;
 }
-const SONNET='claude-sonnet-5-5', OPUS='claude-opus-5-5';
+const SONNET='claude-sonnet-5-6', OPUS='claude-opus-5-6';
 
 test('routing defaults to Sonnet; hard or uncertain tasks use Opus xhigh; broker work keeps review',async () => {
   expect(route('Implement pagination in the existing API')).toMatchObject({model:SONNET,effort:'medium',hard:false});
@@ -166,12 +166,28 @@ test('the launch catalog in runtime.json replaces the shipped one, with new alia
   } finally { useCatalog(undefined); }
 });
 
-test('/lab-model gpt explains the Codex backend and changes nothing',async ($,on) => {
+test('/lab-model lists the catalog and explains Codex switches without changing the route',async ($,on) => {
   const f=fixture(on);await start($);
-  const answer=await $.command.run({command:'lab-model',args:'gpt'});
-  expect(answer.text.includes('alnair --model gpt')).toBe(true);
+  const menu=await $.command.run({command:'lab-model',args:''});
+  for (const name of [SONNET, OPUS, 'gpt-6.3-astra', 'unavailable']) expect(menu.text.includes(name)).toBe(true);
+  for (const choice of ['gpt','astra','gpt-6.3-astra']) {
+    const answer=await $.command.run({command:'lab-model',args:choice});
+    expect(answer.text.includes('alnair --model gpt')).toBe(true);
+    expect(answer.text.includes('alnair --model astra')).toBe(true);
+  }
   await prompt($,'Implement pagination');await step($);
   expect(f.models).toEqual([SONNET]);
+});
+
+test('an exact Claude ID stays exact across prompts and cannot bypass the Fable gate',async ($,on) => {
+  const f=fixture(on,{}, {catalogAliases:true});await start($);
+  await prompt($,'Say hello');await step($);
+  await $.command.run({command:'lab-model',args:OPUS+' now'});
+  await prompt($,'Continue');await step($);
+  const denied=await $.command.run({command:'lab-model',args:'claude-fable-5-2 now'});
+  expect(denied.text.includes('unavailable')).toBe(true);
+  await prompt($,'Continue');await step($);
+  expect(f.models).toEqual(['sonnet',OPUS,OPUS]);
 });
 
 test('/lab-model gemini and carbon explain the agy backend and change nothing',async ($,on) => {
@@ -285,7 +301,7 @@ test('worker starts and review remain available beyond obsolete stored budgets',
   const launches=await Promise.all(Array.from({length:10},() => $.agent.spawn({prompt:'Implement one scoped change',subagentType:'harness-lab:implementer'})));
   expect(launches.filter(x => !x.deny).length).toBe(10);
   const review=await $.agent.spawn({prompt:'Independently inspect the completed change',subagentType:'harness-lab:reviewer'});
-  expect(review.model).toBe('claude-opus-5-5');
+  expect(review.model).toBe('claude-opus-5-6');
   const extra=await $.agent.spawn({prompt:'Implement another change',subagentType:'harness-lab:implementer'});
   expect(Boolean(extra.deny)).toBe(false);
   expect(f.spawns).toBe(12);
@@ -410,14 +426,14 @@ test('a rejected review does not switch the lead; the next prompt carries the re
 test('recorded request usage uses the served model and counts all cache categories',async ($,on) => {
   const f=fixture(on);await start($);await prompt($,'Implement pagination');await step($);
   const metrics=JSON.parse(f.files.get('/lab/run/metrics.json'));
-  expect(metrics.models['claude-sonnet-5-5'].requests).toBe(1);
-  expect(metrics.models['claude-sonnet-5-5'].cache_read_input_tokens).toBe(100);
+  expect(metrics.models['claude-sonnet-5-6'].requests).toBe(1);
+  expect(metrics.models['claude-sonnet-5-6'].cache_read_input_tokens).toBe(100);
   expect(metrics.planStart[0].percentUsed).toBe(60);
 });
 
 test('lab controls refuse persisted changes to the ordinary model setting',async ($,on) => {
   fixture(on);
-  const answer=await $.config.set({key:'model',value:'claude-opus-5-5'});
+  const answer=await $.config.set({key:'model',value:'claude-opus-5-6'});
   expect(answer.deny.includes('saved Claude settings unchanged')).toBe(true);
 });
 
@@ -520,15 +536,14 @@ test('worker completion retains main quota evidence and clear invalidates the pr
 });
 
 const FABLE='claude-fable-5-2';
-test('Fable extreme tier gates closed, fails explicit request, and gates open',async () => {
- expect(route('Plan a long-horizon engineering migration','auto',false,false)).toMatchObject({model:OPUS,effort:'xhigh',tier:'extreme',reason:'fable-eligible; fable unavailable'});
- expect(route('Plan a long-horizon engineering migration','auto',false,true)).toMatchObject({model:FABLE,tier:'extreme'});
+test('Opus handles extreme tasks whether or not Fable is available',async () => {
+ for (const gate of [false,true]) expect(route('Plan a long-horizon engineering migration','auto',false,gate)).toMatchObject({model:OPUS,effort:'xhigh',tier:'extreme'});
  expect(route('hello','fable',false,true).model).toBe(FABLE);
  let refused=false;try {route('hello','fable',false,false);}catch {refused=true;}
  expect(refused).toBe(true);
 });
-test('gated-on extreme prompt actually requests Fable and stays pinned on an easy followup',async ($,on) => {
- const f=fixture(on,{}, {fableAvailable:true});await start($);
+test('explicit Fable stays pinned on an easy followup',async ($,on) => {
+ const f=fixture(on,{}, {fableAvailable:true,modelOverride:'fable',catalogAliases:true});await start($);
  await prompt($,'Plan a long-horizon engineering migration');await step($);
  await prompt($,'Just say hello');await step($);
  expect(f.models).toEqual([FABLE,FABLE]);
